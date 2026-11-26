@@ -1,0 +1,92 @@
+"""maintain (nightly): rollups, aging out, space saver, metrics refresh, DB size check, run_log prune."""
+from __future__ import annotations
+
+import psycopg
+
+from .. import alerts, config
+from ..db import refresh_metrics
+from ..runlog import JobRun
+
+ROLLUP_SQL = """
+insert into snapshots_daily (universe_id, day, avg_playing, peak_playing, visits_end, favorites_end,
+                             up_votes_end, down_votes_end, samples)
+select universe_id,
+       (ts at time zone 'UTC')::date,
+       round(avg(playing), 2),
+       max(playing),
+       (array_agg(visits     order by ts desc) filter (where visits     is not null))[1],
+       (array_agg(favorites  order by ts desc) filter (where favorites  is not null))[1],
+       (array_agg(up_votes   order by ts desc) filter (where up_votes   is not null))[1],
+       (array_agg(down_votes order by ts desc) filter (where down_votes is not null))[1],
+       count(*)
+from snapshots
+where ts < date_trunc('day', now() at time zone 'UTC') at time zone 'UTC'   -- completed UTC days only
+group by 1, 2
+on conflict (universe_id, day) do update set
+    avg_playing = excluded.avg_playing, peak_playing = excluded.peak_playing,
+    visits_end = excluded.visits_end, favorites_end = excluded.favorites_end,
+    up_votes_end = excluded.up_votes_end, down_votes_end = excluded.down_votes_end,
+    samples = excluded.samples
+"""
+
+
+def run(conn: psycopg.Connection) -> None:
+    with JobRun(conn, "maintain", None) as job, conn.cursor() as cur:
+        # 1. roll up every completed day still in raw snapshots, then drop raw rows older than N days
+        cur.execute(ROLLUP_SQL)
+        job.note(f"rollup: {cur.rowcount} game-days upserted")
+        cur.execute(
+            "delete from snapshots where ts < (date_trunc('day', now() at time zone 'UTC') "
+            "- make_interval(days => %s)) at time zone 'UTC'",
+            (config.RAW_SNAPSHOT_DAYS,),
+        )
+        job.note(f"deleted {cur.rowcount} raw snapshots older than {config.RAW_SNAPSHOT_DAYS} days")
+        conn.commit()
+
+        # 2. age out (pinned games are never aged out; their daily history always stays)
+        cur.execute(
+            "update games set status = 'aged_out' where status in ('active', 'paused') "
+            "and created_at < now() - make_interval(days => %s)",
+            (config.TRACK_MAX_AGE_DAYS,),
+        )
+        job.note(f"{cur.rowcount} games aged out (> {config.TRACK_MAX_AGE_DAYS} days old)")
+
+        # 3. space saver (off while MIN_PLAYERS_DAY7 = 0)
+        if config.MIN_PLAYERS_DAY7 > 0:
+            cur.execute(
+                """update games g set status = 'paused'
+                   where g.status = 'active' and g.created_at < now() - interval '7 days'
+                     and coalesce((select max(playing) from snapshots s where s.universe_id = g.universe_id), 0) < %s
+                     and coalesce((select max(peak_playing) from snapshots_daily d where d.universe_id = g.universe_id), 0) < %s""",
+                (config.MIN_PLAYERS_DAY7, config.MIN_PLAYERS_DAY7),
+            )
+            job.note(f"space saver: {cur.rowcount} games paused (never reached {config.MIN_PLAYERS_DAY7} players)")
+
+        # 4. positions of games we don't track are only useful for a few days (Charts watch)
+        for table in ("chart_positions", "search_positions"):
+            cur.execute(
+                f"""delete from {table} p where p.ts < now() - make_interval(days => %s)
+                    and not exists (select 1 from games g where g.universe_id = p.universe_id)""",
+                (config.UNTRACKED_POSITIONS_DAYS,),
+            )
+            job.note(f"pruned {cur.rowcount} old {table} rows of untracked games")
+
+        # 5. prune run_log
+        cur.execute("delete from run_log where started_at < now() - interval '30 days'")
+        conn.commit()
+
+        # 6. refresh metrics
+        refresh_metrics(conn)
+        job.note("v_game_metrics refreshed")
+
+        # 7. database size check
+        cur.execute("select pg_database_size(current_database())")
+        size_mb = cur.fetchone()[0] / 1024 / 1024
+        job.note(f"database size: {size_mb:.1f} MB")
+        if size_mb >= config.DB_SIZE_ALERT_MB:
+            cur.execute("select 1 from alerts where rule = 'db_size' and ts > now() - interval '20 hours'")
+            if not cur.fetchone():
+                alerts.fire(conn, "db_size",
+                            f"Database is {size_mb:.0f} MB (warning at {config.DB_SIZE_ALERT_MB} MB, "
+                            "Supabase free limit 500 MB). Time to move to the VPS.")
+        conn.commit()

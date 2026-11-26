@@ -1,0 +1,122 @@
+# Roblox New Game Tracker
+
+Finds Roblox games created in the last 30 days, snapshots their public stats every hour, and
+computes growth, quality and retention metrics from that history. See
+`Roblox New Game Tracker Build Spec.md` for the full design.
+
+**Status: Phase 1 (collector + database).** The dashboard is Phase 2.
+
+## What runs when
+
+| Workflow | Schedule (UTC) | Command | Does |
+| --- | --- | --- | --- |
+| `hourly.yml` | every hour at :07 | `python -m tracker hourly` | discover (charts + search sweep) → track (stats + votes) → refresh `v_game_metrics` |
+| `enrich-6h.yml` | every 6 h at :37 | `python -m tracker enrich-6h` | servers (page 1), icons, thumbnails |
+| `daily.yml` | 04:23 | `python -m tracker daily` | badges (60/min), game passes, group sizes, then maintenance (rollups, aging, size check) |
+| `setup-db.yml` | manual | `python -m tracker init-db` | create/upgrade tables and the metrics view |
+
+## Setup (one time)
+
+### 1. Supabase
+1. Create a project at supabase.com (free plan). Save the database password.
+2. Click **Connect** → copy the **Session pooler** connection string (port 5432).
+   Use the pooler, not "Direct connection": GitHub's runners only have IPv4 and Supabase's
+   direct connection is IPv6 only on the free plan.
+3. Put it in a `.env` file in this folder (copy `.env.example`), replacing `[YOUR-PASSWORD]`.
+
+### 2. Create the tables and test locally
+```powershell
+.\.venv\Scripts\python -m tracker init-db
+.\.venv\Scripts\python -m tracker hourly
+.\.venv\Scripts\python -m tracker status
+```
+(First time on a new machine: `python -m venv .venv` then `.\.venv\Scripts\pip install -r requirements.txt`.)
+
+### 3. GitHub
+1. Create a **private** repository and push this folder to it (the `.env` file is git-ignored).
+2. Repo **Settings → Secrets and variables → Actions → New repository secret**:
+   - `DATABASE_URL`: the Session pooler string
+   - `ALERT_WEBHOOK_URL`: optional, a Discord webhook or Telegram sendMessage URL
+3. Optional repository **variables** (same page, Variables tab): `MAX_GAME_AGE_DAYS`,
+   `TRACK_MAX_AGE_DAYS`, `MIN_PLAYERS_DAY7`, `SEARCH_ROTATION_RUNS`, `DB_SIZE_ALERT_MB`.
+4. **Actions** tab → enable workflows → run **setup database** once, then **hourly** once by hand to check it.
+
+## Handy commands
+```powershell
+.\.venv\Scripts\python -m tracker status                                         # health, counts, size
+.\.venv\Scripts\python -m tracker add-game https://www.roblox.com/games/123/Name  # track a game by URL
+.\.venv\Scripts\python -m tracker add-game 123456 --pin                          # keep tracked past 60 days
+```
+
+Look at the data in Supabase → SQL editor, for example:
+```sql
+select name, days_since_launch, players_now, growth_24h_pct, growth_7d_pct, visits_per_day,
+       like_ratio_pct, favorites_per_1k_visits, est_session_min, best_chart_rank_now
+from v_game_metrics
+where days_since_launch < 30
+order by players_now desc nulls last
+limit 50;
+```
+
+## Layout
+```
+tracker/
+  http.py           Roblox HTTP client: 429/backoff, per-endpoint throttle, call/error counts
+  roblox/api.py     documented endpoints (games, votes, badges, servers, thumbnails, groups, places)
+  roblox/explore.py Charts (undocumented, isolated parser)
+  roblox/search.py  keyword search (undocumented, isolated parser)
+  roblox/gamepasses.py game passes (undocumented, isolated parser)
+  jobs/             discover, track, enrich_6h, enrich_daily, maintain
+  runlog.py         run_log rows + endpoint failure alerts (3 failed runs in a row)
+  alerts.py         alerts table + optional webhook
+db/schema.sql       tables, indexes, built-in keywords, row level security
+db/views.sql        v_game_metrics (materialized, refreshed hourly)
+```
+
+## Notes and differences from the spec
+
+Endpoint shapes were checked live on 2026-11-26:
+
+- **Charts:** `get-sorts` returns the games inline (≈5 pages via `sortsPageToken`, ≈26 sorts,
+  up to 100 games each), so `get-sort-content` isn't called.
+- **Search:** returns 40 games per page; top 50 takes 2 calls (`pageToken`).
+- **Genre:** Roblox's `genre` field is always `"All"` now; `genre_l1`/`genre_l2` are stored instead.
+- **Search rotation:** each hourly run searches 1/6 of the keywords (stalest first), so every
+  keyword runs every 6 hours (matching "search rank every 6 hours"). This keeps the hourly
+  GitHub job short. Charts still run every hour. Set `SEARCH_ROTATION_RUNS=1` on the VPS.
+- **`known_universes`** caches every game ID discovery has looked up (old ones too), so a
+  game that is too old is never fetched again. It also gives names for the Charts page.
+- **Description changes** are detected hourly in `track` (the data comes with the hourly call
+  at no extra cost) instead of in `enrich_6h`. Static info is also refreshed hourly for the same reason.
+- **Chart/search positions** are kept for every game on the chart, but rows for games we
+  don't track are pruned after 7 days to save space. Tracked games keep them all.
+- **Supabase safety:** row level security is on for every table with no policies, so the
+  public/anon key can read nothing. The collector connects as the owner. Phase 2 adds read-only
+  policies for the dashboard.
+- **Status `paused`** is used by the space saver (off by default, `MIN_PLAYERS_DAY7=0`).
+
+### Real rate limits (measured 2026-11-26, unauthenticated, per IP)
+Roblox's `x-ratelimit-*` headers say 300/min, but the real limits are much lower:
+
+| Endpoint | Real limit | Client setting (`tracker/http.py`) |
+| --- | --- | --- |
+| `games/v1/games` | ~20 requests/min, any batch size | 16/min, always 50 IDs per call |
+| `games/v1/games/votes` | 30+/min fine | 30/min |
+| `games/v1/games/{place}/servers` | **~6/min** | 5/min, and only the 15 busiest games per 6-hour run (`SERVERS_MAX_PER_RUN`; games with 0 players get a 0 row without a call) |
+| game passes | 40 at 3/s fine | 90/min |
+| badges | ~100/min (Oct 2026 change) | 60/min |
+| `groups/v1/groups/{id}` | **~1/min** after a short burst | 10 groups per daily run (`GROUPS_MAX_PER_RUN`), never-checked first, then stalest |
+
+After a 429, Roblox blocks the endpoint for about 60 s and sends no `retry-after` header. So
+the client pauses that endpoint for 5, 10, 20, then 40 s, instead of the spec's 1/2/4 s
+(those retries would all land inside the block). Other errors use 1, 2, 4, 8 s.
+
+### GitHub Actions minutes (private repo)
+GitHub rounds every job up to the whole minute. Rough monthly use:
+- hourly: about 1 to 2 min × 720 runs
+- 6-hourly: about 2 to 5 min × 120 runs
+- daily: about 1 s per tracked game for badges (the 60/min throttle), so 500 games ≈ 9 min × 30 runs
+
+That fits the free allowance at a few hundred tracked games. As the game count grows, the daily
+badge pass is the first thing to outgrow it. Check **Settings → Billing → Actions usage** after
+the first week. If it gets tight, move to the VPS (Phase 4) earlier.

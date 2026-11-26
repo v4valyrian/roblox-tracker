@@ -1,0 +1,70 @@
+"""Settings, read from environment variables (or a local .env file)."""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+
+
+def _load_dotenv() -> None:
+    """Minimal .env loader: KEY=VALUE lines, existing env vars win."""
+    path = ROOT / ".env"
+    if not path.exists():
+        return
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, _, value = line.partition("=")
+        key, value = key.strip(), value.strip().strip('"').strip("'")
+        os.environ.setdefault(key, value)
+
+
+_load_dotenv()
+
+
+def _int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    return int(raw) if raw else default
+
+
+DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
+ALERT_WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "").strip()
+
+TRACK_INTERVAL_MIN = _int("TRACK_INTERVAL_MIN", 60)
+# The spec's MAX_GAME_AGE_DAYS: 30 for discovery, 60 for tracking.
+DISCOVERY_MAX_AGE_DAYS = _int("MAX_GAME_AGE_DAYS", 30)
+TRACK_MAX_AGE_DAYS = _int("TRACK_MAX_AGE_DAYS", 60)
+# Space saver: 0 = off (every game tracked hourly). Revisit after 30 days of data.
+MIN_PLAYERS_DAY7 = _int("MIN_PLAYERS_DAY7", 0)
+
+DB_SIZE_ALERT_MB = _int("DB_SIZE_ALERT_MB", 400)
+RAW_SNAPSHOT_DAYS = _int("RAW_SNAPSHOT_DAYS", 14)
+# Chart/search positions of games we do not track are only kept this long.
+UNTRACKED_POSITIONS_DAYS = _int("UNTRACKED_POSITIONS_DAYS", 7)
+
+SEARCH_TOP_N = _int("SEARCH_TOP_N", 50)
+# Each discover run searches 1/N of the keywords (stalest first), so every keyword is
+# searched (and its ranks stored) every N runs. 6 = every 6 hours in the free phase,
+# which keeps the hourly GitHub job short. Set 1 on the VPS to search all every run.
+SEARCH_ROTATION_RUNS = _int("SEARCH_ROTATION_RUNS", 6)
+CHART_TOP_N = _int("CHART_TOP_N", 100)
+
+BADGE_CALLS_PER_MIN = _int("BADGE_CALLS_PER_MIN", 60)
+# The servers endpoint allows only ~6 calls/min per IP (measured 2026-11-26), so each
+# enrich_6h run checks the N games with the most players. 0 = no cap (use on the VPS).
+SERVERS_PER_MIN = _int("SERVERS_PER_MIN", 5)
+SERVERS_MAX_PER_RUN = _int("SERVERS_MAX_PER_RUN", 15)
+# The groups endpoint allows only ~1 call/min after a short burst (measured 2026-11-26).
+# Group sizes change slowly, so each daily run refreshes N groups: never-checked first, then oldest.
+GROUPS_MAX_PER_RUN = _int("GROUPS_MAX_PER_RUN", 10)
+ENDPOINT_FAIL_ALERT_RUNS = _int("ENDPOINT_FAIL_ALERT_RUNS", 3)
+
+USER_AGENT = os.environ.get(
+    "TRACKER_USER_AGENT",
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) "
+    "Chrome/131.0 Safari/537.36",
+)
+
+BATCH_SIZE = 50  # real limit for games / votes endpoints (docs say 100)
