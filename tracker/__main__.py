@@ -19,7 +19,7 @@ import os
 import re
 import sys
 
-from . import config, db, formats, views_notify
+from . import chart_daily, config, db, formats, views_notify
 from .http import RobloxClient, RobloxError
 from .jobs import discover, enrich_6h, enrich_daily, maintain, track
 from .roblox import api
@@ -75,6 +75,11 @@ def cmd_hourly(conn) -> int:
     except Exception as exc:
         conn.rollback()
         log.error("format detection failed: %s", exc)
+    try:
+        chart_daily.rollup(conn, days=1)  # Categories page: today's and yesterday's chart summary
+    except Exception as exc:
+        conn.rollback()
+        log.error("chart daily rollup failed: %s", exc)
     _refresh(conn)
     try:
         views_notify.run(conn)  # saved views with "notify me of new matches"

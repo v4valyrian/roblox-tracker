@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import psycopg
 
-from .. import alerts, config, formats
+from .. import alerts, chart_daily, config, formats
 from ..db import refresh_metrics
 from ..runlog import JobRun
 
@@ -85,6 +85,9 @@ def run(conn: psycopg.Connection) -> None:
         # 5. prune run_log
         cur.execute("delete from run_log where started_at < now() - interval '30 days'")
         conn.commit()
+
+        # 5a. daily chart summary for every day chart_positions still holds (Categories page)
+        job.note(f"chart_daily: {chart_daily.rollup(conn, days=config.UNTRACKED_POSITIONS_DAYS)} game-days upserted")
 
         # 5b. formats (also refreshed hourly) and the daily "new games" notification
         res = formats.detect(conn)

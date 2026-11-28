@@ -115,7 +115,7 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
             except Exception as exc:  # one bad game never stops the batch
                 job.error(f"parse game {uid}: {exc}")
                 continue
-            known_rows.append((uid, f["root_place_id"], f["name"], f["created_at"]))
+            known_rows.append((uid, f["root_place_id"], f["name"], f["created_at"], f["genre"], f["genre_l2"]))
             if f["created_at"] and f["created_at"] >= cutoff:
                 via, kw = candidates.get(uid, ("search", None))
                 new_games.append({**f, "discovered_via": via, "discovered_keyword": kw})
@@ -125,8 +125,9 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         with conn.cursor() as cur:
             if known_rows:
                 cur.executemany(
-                    """insert into known_universes (universe_id, root_place_id, name, created_at)
-                       values (%s, %s, %s, %s) on conflict (universe_id) do nothing""",
+                    """insert into known_universes (universe_id, root_place_id, name, created_at, genre, genre_l2)
+                       values (%s, %s, %s, %s, %s, %s)
+                       on conflict (universe_id) do update set genre = excluded.genre, genre_l2 = excluded.genre_l2""",
                     known_rows,
                 )
             if new_games:
@@ -192,7 +193,39 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         else:
             job.note("no new games this run")
 
+        _fill_chart_genres(conn, client, charts, job)
         _process_track_requests(conn, client, ts, job)
+
+
+GENRE_LOOKUPS_PER_RUN = 500
+
+
+def _fill_chart_genres(conn: psycopg.Connection, client: RobloxClient, charts, job: JobRun) -> None:
+    """Categories page: make sure every game on a chart has its genre (old games were looked up
+    before genres were stored). At most 500 per run, about 10 batched calls."""
+    ids = list({c.universe_id for c in charts})
+    if not ids:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            """select k.universe_id from known_universes k
+               left join games g using (universe_id)
+               where k.universe_id = any(%s) and k.genre is null and g.genre is null
+               limit %s""",
+            (ids, GENRE_LOOKUPS_PER_RUN),
+        )
+        missing = [r[0] for r in cur.fetchall()]
+    if not missing:
+        return
+    stats = api.get_games(client, missing)
+    rows = []
+    for uid, g in stats.items():
+        f = game_static_fields(g)
+        rows.append((f["genre"] or "Unknown", f["genre_l2"], uid))
+    with conn.cursor() as cur:
+        cur.executemany("update known_universes set genre = %s, genre_l2 = %s where universe_id = %s", rows)
+    conn.commit()
+    job.note(f"genres filled for {len(rows)}/{len(missing)} chart games")
 
 
 def _process_track_requests(conn: psycopg.Connection, client: RobloxClient, ts: datetime, job: JobRun) -> None:

@@ -21,7 +21,8 @@ grant usage on schema public to dashboard_app;
 -- read
 grant select on games, known_universes, snapshots, snapshots_daily, chart_positions, game_changes,
                 badge_stats, game_passes, tags, game_tags, formats, game_formats, saved_views, alerts,
-                keywords, run_log, endpoint_health, track_requests, track_place_requests, creator_stats
+                keywords, run_log, endpoint_health, track_requests, track_place_requests, creator_stats,
+                chart_daily
    to dashboard_app;
 grant select on v_game_metrics, v_formats, v_chart_now to dashboard_app;
 
@@ -40,7 +41,7 @@ begin
     foreach t in array array['games','known_universes','snapshots','snapshots_daily','chart_positions',
                              'game_changes','badge_stats','game_passes','tags','game_tags','formats',
                              'game_formats','saved_views','alerts','keywords','run_log','endpoint_health',
-                             'track_requests','track_place_requests','creator_stats']
+                             'track_requests','track_place_requests','creator_stats','chart_daily']
     loop
         execute format('drop policy if exists dashboard_read on %I', t);
         execute format('create policy dashboard_read on %I for select to dashboard_app using (true)', t);

@@ -6,6 +6,7 @@ import { usePathname } from "next/navigation";
 const LINKS = [
   { href: "/", label: "Rising now" },
   { href: "/top", label: "Top & Trending" },
+  { href: "/categories", label: "Categories" },
   { href: "/trends", label: "Trends" },
   { href: "/benchmarks", label: "Launch benchmarks" },
   { href: "/settings", label: "Settings" },

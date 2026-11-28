@@ -284,6 +284,29 @@ alter table alerts add column if not exists title text;
 -- icons for chart games we don't track (Top & Trending page)
 alter table known_universes add column if not exists icon_url text;
 
+-- Categories page: the genre of every game seen on a chart (old games too)
+alter table known_universes add column if not exists genre text;
+alter table known_universes add column if not exists genre_l2 text;
+update known_universes k set genre = g.genre, genre_l2 = g.genre_l2
+  from games g where g.universe_id = k.universe_id and k.genre is null and g.genre is not null;
+
+-- one row per chart game per day (kept 90 days): what each game did on Roblox's charts that day.
+-- Built hourly from chart_positions (whose untracked rows are only kept 8 days).
+create table if not exists chart_daily (
+    universe_id  bigint not null,
+    day          date not null,                -- UTC day
+    avg_ccu      integer,                      -- average CCU over that day's chart pulls
+    peak_ccu     integer,
+    best_rank    smallint,
+    best_sort    text,                         -- the chart where it ranked best
+    sorts        text[],                       -- every chart it was on that day
+    up_votes     bigint,
+    down_votes   bigint,
+    samples      smallint,                     -- chart pulls that day (hourly = up to 24)
+    primary key (universe_id, day)
+);
+create index if not exists chart_daily_day_idx on chart_daily (day);
+
 -- backfill milestones from history we already have (no-ops once filled)
 update games g
    set first_1k_at = x.ts,
@@ -322,7 +345,7 @@ begin
                              'search_positions','game_changes','badge_stats','game_passes','server_stats',
                              'keywords','alerts','run_log','endpoint_health','saved_views',
                              'creator_stats','tags','game_tags','formats','game_formats','track_requests',
-                             'track_place_requests']
+                             'track_place_requests','chart_daily']
     loop
         execute format('alter table %I enable row level security', t);
     end loop;
