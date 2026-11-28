@@ -49,6 +49,8 @@ SEARCH_TOP_N = _int("SEARCH_TOP_N", 50)
 # searched (and its ranks stored) every N runs. 6 = every 6 hours in the free phase,
 # which keeps the hourly GitHub job short. Set 1 on the VPS to search all every run.
 SEARCH_ROTATION_RUNS = _int("SEARCH_ROTATION_RUNS", 6)
+# Hard cap on time spent searching per discover run, so search can never hold up a run.
+SEARCH_TIME_BUDGET_S = _int("SEARCH_TIME_BUDGET_S", 90)
 CHART_TOP_N = _int("CHART_TOP_N", 100)
 
 BADGE_CALLS_PER_MIN = _int("BADGE_CALLS_PER_MIN", 60)

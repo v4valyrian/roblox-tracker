@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import time
 from datetime import datetime, timedelta
 
 import psycopg
@@ -39,15 +40,28 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         results: list[search.SearchEntry] = []
         ok_keywords: list[str] = []
         last_err = ""
-        for kw in keywords:
+        started = time.monotonic()
+        skipped: list[str] = []
+        for i, kw in enumerate(keywords):
+            if time.monotonic() - started > config.SEARCH_TIME_BUDGET_S:
+                skipped = keywords[i:]
+                job.note(f"search time budget ({config.SEARCH_TIME_BUDGET_S}s) used up")
+                break
             try:
                 found = search.search_keyword(client, kw)
             except (RobloxError, search.SearchParseError) as exc:
                 last_err = str(exc)
                 job.error(f"search {kw!r} failed: {exc}")
+                if isinstance(exc, RobloxError) and exc.status == 429:
+                    # this IP is rate limited for search: stop here. Skipped keywords keep
+                    # their old last_searched_at, so the next run tries them first.
+                    skipped = keywords[i + 1:]
+                    break
                 continue
             results.extend(found)
             ok_keywords.append(kw)
+        if skipped:
+            job.note(f"search skipped this run (retried next run): {', '.join(skipped)}")
         if keywords:
             healthy = bool(ok_keywords) and bool(results)
             record_endpoint_health(conn, search.ENDPOINT, healthy,

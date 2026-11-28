@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import re
 import sys
 
@@ -41,30 +42,73 @@ def _refresh(conn) -> None:
 
 
 def cmd_hourly(conn) -> int:
+    """track first (the core data never waits on discovery), then discover, then a quick
+    snapshot of the games discover just added. Exit 1 (red X on GitHub) only if track failed."""
     ts = db.utcnow()
-    failed = 0
+    first_run_id = _last_run_id(conn)
+    track_failed = False
     with RobloxClient() as client:
-        for job in (discover, track):  # track runs even if discover failed
-            try:
-                job.run(conn, client, ts)
-            except Exception:
-                failed += 1
+        try:
+            track.run(conn, client, ts)
+        except Exception:
+            track_failed = True
+        try:
+            discover.run(conn, client, ts)
+            track.run(conn, client, ts, only_new=True)
+        except Exception:
+            pass  # logged in run_log; discovery failing must not fail the hourly data
     _refresh(conn)
-    return 1 if failed else 0
+    _write_github_summary(conn, first_run_id)
+    return 1 if track_failed else 0
+
+
+def _last_run_id(conn) -> int:
+    with conn.cursor() as cur:
+        cur.execute("select coalesce(max(id), 0) from run_log")
+        return cur.fetchone()[0]
+
+
+def _write_github_summary(conn, after_id: int) -> None:
+    """On GitHub Actions, show this run's job results on the run page (Summary tab)."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    with conn.cursor() as cur:
+        cur.execute("select job, status, calls, errors, "
+                    "round(extract(epoch from finished_at - started_at)), notes "
+                    "from run_log where id > %s order by id", (after_id,))
+        rows = cur.fetchall()
+        cur.execute("select status, count(*) from games group by 1 order by 1")
+        games = ", ".join(f"{n} {s}" for s, n in cur.fetchall())
+    icon = {"ok": "✅", "partial": "⚠️", "failed": "❌"}
+    lines = [f"### Tracker run: {games} games", "",
+             "| Job | Status | Calls | Errors | Seconds |", "| --- | --- | --- | --- | --- |"]
+    lines += [f"| {j} | {icon.get(s, '')} {s} | {c} | {e} | {d} |" for j, s, c, e, d, _ in rows]
+    for j, _s, _c, _e, _d, notes in rows:
+        if notes:
+            body = "\n".join(l for l in notes.splitlines() if l.strip())[:3000]
+            lines += ["", f"<details><summary>{j} notes</summary>", "", "```", body, "```", "</details>"]
+    with open(path, "a", encoding="utf-8") as fh:
+        fh.write("\n".join(lines) + "\n")
 
 
 def cmd_single(conn, name: str) -> int:
     ts = db.utcnow()
-    with RobloxClient() as client:
-        {"discover": discover, "track": track, "enrich-6h": enrich_6h,
-         "enrich-daily": enrich_daily}[name].run(conn, client, ts)
-    if name == "track":
-        _refresh(conn)
+    first_run_id = _last_run_id(conn)
+    try:
+        with RobloxClient() as client:
+            {"discover": discover, "track": track, "enrich-6h": enrich_6h,
+             "enrich-daily": enrich_daily}[name].run(conn, client, ts)
+        if name == "track":
+            _refresh(conn)
+    finally:
+        _write_github_summary(conn, first_run_id)
     return 0
 
 
 def cmd_daily(conn) -> int:
     ts = db.utcnow()
+    first_run_id = _last_run_id(conn)
     failed = 0
     with RobloxClient() as client:
         try:
@@ -75,6 +119,7 @@ def cmd_daily(conn) -> int:
         maintain.run(conn)
     except Exception:
         failed += 1
+    _write_github_summary(conn, first_run_id)
     return 1 if failed else 0
 
 
@@ -144,6 +189,9 @@ def cmd_status(conn) -> int:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # game names are full of emoji; Windows consoles default to cp1252 and can't print them
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s",
                         stream=sys.stdout)
     logging.getLogger("httpx").setLevel(logging.WARNING)

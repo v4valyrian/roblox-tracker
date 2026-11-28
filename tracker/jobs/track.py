@@ -15,17 +15,20 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
 
 
-def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
-    with JobRun(conn, "track", client) as job:
+def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime, only_new: bool = False) -> None:
+    """only_new: snapshot just the games that have no snapshot yet (right after discover)."""
+    with JobRun(conn, "track_new" if only_new else "track", client) as job:
         with conn.cursor() as cur:
             cur.execute(
-                "select universe_id, name, description, last_updated_at from games "
-                "where status in ('active', 'pinned')"
+                "select g.universe_id, g.name, g.description, g.last_updated_at from games g "
+                "where g.status in ('active', 'pinned')"
+                + (" and not exists (select 1 from snapshots s where s.universe_id = g.universe_id)"
+                   if only_new else "")
             )
             prev = {r[0]: r[1:] for r in cur.fetchall()}
         ids = list(prev)
         if not ids:
-            job.note("no games to track yet")
+            job.note("no new games to snapshot" if only_new else "no games to track yet")
             return
 
         stats = api.get_games(client, ids)

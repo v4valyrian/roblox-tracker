@@ -134,12 +134,13 @@ class RobloxClient:
         log.warning("FAILED %s", line)
 
     def get_json(self, endpoint: str, url: str, params: dict[str, Any] | None = None,
-                 cost: float = 1.0) -> Any:
+                 cost: float = 1.0, max_429: int = TRIES_ON_429) -> Any:
         """GET with retries.
 
         Network errors and 5xx: 5 tries, backing off 1, 2, 4, 8 s.
         429: honor retry-after if sent (Roblox usually doesn't), else pause this endpoint for
         10, 20, then 30 s per try, up to 8 tries (~3 min), so a batch outlasts Roblox's block.
+        Pass a lower `max_429` for calls that should give up fast (search on shared IPs).
         Other 4xx fail at once.
         """
         limiter = self._limiter(endpoint)
@@ -176,7 +177,7 @@ class RobloxClient:
                     retry_after = resp.headers.get("retry-after")
             if last_status == 429:
                 hits_429 += 1
-                if hits_429 >= TRIES_ON_429:
+                if hits_429 >= max_429:
                     break
                 with self._stats_lock:
                     self.stats.rate_limited[endpoint] += 1

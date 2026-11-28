@@ -10,7 +10,7 @@ computes growth, quality and retention metrics from that history. See
 
 | Workflow | Schedule (UTC) | Command | Does |
 | --- | --- | --- | --- |
-| `hourly.yml` | every hour at :07 | `python -m tracker hourly` | discover (charts + search sweep) → track (stats + votes) → refresh `v_game_metrics` |
+| `hourly.yml` | every hour at :07 | `python -m tracker hourly` | track (stats + votes for all games) → discover (charts + search sweep) → track_new (first snapshot of games just found) → refresh `v_game_metrics` |
 | `enrich-6h.yml` | every 6 h at :37 | `python -m tracker enrich-6h` | servers (page 1), icons, thumbnails |
 | `daily.yml` | 04:23 | `python -m tracker daily` | badges (60/min), game passes, group sizes, then maintenance (rollups, aging, size check) |
 | `setup-db.yml` | manual | `python -m tracker init-db` | create/upgrade tables and the metrics view |
@@ -40,6 +40,18 @@ computes growth, quality and retention metrics from that history. See
 3. Optional repository **variables** (same page, Variables tab): `MAX_GAME_AGE_DAYS`,
    `TRACK_MAX_AGE_DAYS`, `MIN_PLAYERS_DAY7`, `SEARCH_ROTATION_RUNS`, `DB_SIZE_ALERT_MB`.
 4. **Actions** tab → enable workflows → run **setup database** once, then **hourly** once by hand to check it.
+
+## Is it working?
+
+- **GitHub → Actions:** each run gets a ✅ or ❌. An hourly run only goes red if `track` itself
+  failed, which means that hour's snapshots are missing. Open a run and look at its **Summary** for a
+  table of every job (ok / partial / failed, calls, errors) and its notes, such as new games found.
+- **⚠️ partial** means some calls failed but the run carried on. On GitHub that's usually
+  search: Roblox often rate-limits search on GitHub's shared IPs. When that happens, search gives up
+  after a few seconds, charts and tracking still run, and the skipped keywords are tried first next hour.
+- **Alerts:** if charts, search or game passes fail 3 runs in a row, or the database nears
+  400 MB, a row goes into the `alerts` table (and to Discord/Telegram if `ALERT_WEBHOOK_URL` is set).
+- **From your PC:** `.\.venv\Scripts\python -m tracker status`.
 
 ## Handy commands
 ```powershell

@@ -41,7 +41,9 @@ def search_keyword(client: RobloxClient, keyword: str, top_n: int = config.SEARC
         params = {"searchQuery": keyword, "sessionId": session, "pageType": "all"}
         if token:
             params["pageToken"] = token
-        data = client.get_json(ENDPOINT, URL, params)
+        # give up fast on 429: on shared IPs (GitHub runners) search is often blocked, and
+        # waiting minutes for it would only delay the run
+        data = client.get_json(ENDPOINT, URL, params, max_429=2)
         if not isinstance(data, dict) or "searchResults" not in data:
             raise SearchParseError(f"unexpected omni-search shape for {keyword!r}")
         for group in data.get("searchResults") or []:
