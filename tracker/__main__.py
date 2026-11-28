@@ -19,7 +19,7 @@ import os
 import re
 import sys
 
-from . import config, db, formats
+from . import config, db, formats, views_notify
 from .http import RobloxClient, RobloxError
 from .jobs import discover, enrich_6h, enrich_daily, maintain, track
 from .roblox import api
@@ -76,6 +76,11 @@ def cmd_hourly(conn) -> int:
         conn.rollback()
         log.error("format detection failed: %s", exc)
     _refresh(conn)
+    try:
+        views_notify.run(conn)  # saved views with "notify me of new matches"
+    except Exception as exc:
+        conn.rollback()
+        log.error("saved view notifications failed: %s", exc)
     _write_github_summary(conn, first_run_id)
     return 1 if track_failed else 0
 

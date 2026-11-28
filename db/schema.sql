@@ -266,6 +266,18 @@ create table if not exists track_requests (
     result       text
 );
 
+-- "Track a game" by Roblox link (Settings): the next hourly run turns the place id into a universe
+create table if not exists track_place_requests (
+    place_id     bigint primary key,
+    pin          boolean not null default false,
+    requested_at timestamptz not null default now(),
+    processed_at timestamptz,
+    result       text
+);
+
+-- saved views with "notify me of new matches": the games that matched last time
+alter table saved_views add column if not exists last_match_ids bigint[];
+
 -- notifications shown in the dashboard's bell inbox
 alter table alerts add column if not exists title text;
 
@@ -309,7 +321,8 @@ begin
     foreach t in array array['games','known_universes','snapshots','snapshots_daily','chart_positions',
                              'search_positions','game_changes','badge_stats','game_passes','server_stats',
                              'keywords','alerts','run_log','endpoint_health','saved_views',
-                             'creator_stats','tags','game_tags','formats','game_formats','track_requests']
+                             'creator_stats','tags','game_tags','formats','game_formats','track_requests',
+                             'track_place_requests']
     loop
         execute format('alter table %I enable row level security', t);
     end loop;

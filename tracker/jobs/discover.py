@@ -197,6 +197,26 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
 
 def _process_track_requests(conn: psycopg.Connection, client: RobloxClient, ts: datetime, job: JobRun) -> None:
     """"+ Track it" / Pin clicks from the dashboard: add or re-activate those games."""
+    # links pasted in Settings carry a place id: turn each into a universe id first
+    with conn.cursor() as cur:
+        cur.execute("select place_id, pin from track_place_requests where processed_at is null")
+        place_reqs = cur.fetchall()
+    for place_id, pin in place_reqs:
+        try:
+            uid = api.place_to_universe(client, place_id)
+        except RobloxError:
+            uid = None
+        with conn.cursor() as cur:
+            if uid:
+                cur.execute(
+                    """insert into track_requests (universe_id, pin) values (%s, %s)
+                       on conflict (universe_id) do update set processed_at = null, pin = excluded.pin or track_requests.pin""",
+                    (uid, pin),
+                )
+            cur.execute("update track_place_requests set processed_at = %s, result = %s where place_id = %s",
+                        (ts, f"found game {uid}" if uid else "no game found for that link", place_id))
+        conn.commit()
+
     with conn.cursor() as cur:
         cur.execute("select universe_id, pin from track_requests where processed_at is null")
         reqs = dict(cur.fetchall())
