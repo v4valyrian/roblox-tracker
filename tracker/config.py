@@ -33,9 +33,20 @@ DATABASE_URL = os.environ.get("DATABASE_URL", "").strip()
 ALERT_WEBHOOK_URL = os.environ.get("ALERT_WEBHOOK_URL", "").strip()
 
 TRACK_INTERVAL_MIN = _int("TRACK_INTERVAL_MIN", 60)
-# The spec's MAX_GAME_AGE_DAYS: 30 for discovery, 60 for tracking.
-DISCOVERY_MAX_AGE_DAYS = _int("MAX_GAME_AGE_DAYS", 30)
+# Discovery adds games launched within this many days.
+DISCOVERY_MAX_AGE_DAYS = _int("MAX_GAME_AGE_DAYS", 60)
+# Past this age a game is only kept if it is still rising (keep-or-drop rule in maintain):
+# 7-day growth >= KEEP_GROWTH_PCT, or on a momentum chart. Otherwise it's dropped
+# (status aged_out: no more tracking, history kept, hidden from the dashboard).
 TRACK_MAX_AGE_DAYS = _int("TRACK_MAX_AGE_DAYS", 60)
+KEEP_GROWTH_PCT = _int("KEEP_GROWTH_PCT", 20)
+# Games added (or brought back) recently get this long before they can be dropped,
+# so 7-day growth has time to be measured.
+NEW_GAME_GRACE_DAYS = _int("NEW_GAME_GRACE_DAYS", 14)
+# Games on these charts are added whatever their age ("late bloomers").
+LATE_BLOOMER_SORTS = {"up-and-coming"}
+# Being on any of these charts in the last 24h keeps an old game tracked.
+MOMENTUM_SORTS_SQL = "(cp.sort_id in ('up-and-coming', 'top-trending') or left(cp.sort_id, 12) = 'trending-in-')"
 # Space saver: 0 = off (every game tracked hourly). Revisit after 30 days of data.
 MIN_PLAYERS_DAY7 = _int("MIN_PLAYERS_DAY7", 0)
 

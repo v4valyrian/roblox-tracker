@@ -43,13 +43,24 @@ def run(conn: psycopg.Connection) -> None:
         job.note(f"deleted {cur.rowcount} raw snapshots older than {config.RAW_SNAPSHOT_DAYS} days")
         conn.commit()
 
-        # 2. age out (pinned games are never aged out; their daily history always stays)
+        # 2. keep or drop: past N days old a game stays only while it's still rising.
+        #    Pinned games are never dropped; history always stays; a dropped game comes back
+        #    if it shows up on Up-and-Coming again (discover).
         cur.execute(
-            "update games set status = 'aged_out' where status in ('active', 'paused') "
-            "and created_at < now() - make_interval(days => %s)",
-            (config.TRACK_MAX_AGE_DAYS,),
+            f"""update games g set status = 'aged_out'
+                where g.status in ('active', 'paused')
+                  and g.created_at < now() - make_interval(days => %s)
+                  and greatest(g.first_seen_at, coalesce(g.reactivated_at, g.first_seen_at))
+                      < now() - make_interval(days => %s)
+                  and not exists (select 1 from v_game_metrics m
+                                  where m.universe_id = g.universe_id and m.growth_7d_pct >= %s)
+                  and not exists (select 1 from chart_positions cp
+                                  where cp.universe_id = g.universe_id and cp.ts > now() - interval '24 hours'
+                                    and {config.MOMENTUM_SORTS_SQL})""",
+            (config.TRACK_MAX_AGE_DAYS, config.NEW_GAME_GRACE_DAYS, config.KEEP_GROWTH_PCT),
         )
-        job.note(f"{cur.rowcount} games aged out (> {config.TRACK_MAX_AGE_DAYS} days old)")
+        job.note(f"{cur.rowcount} games dropped (over {config.TRACK_MAX_AGE_DAYS} days old, under "
+                 f"+{config.KEEP_GROWTH_PCT}% 7-day growth and not on a momentum chart)")
 
         # 3. space saver (off while MIN_PLAYERS_DAY7 = 0)
         if config.MIN_PLAYERS_DAY7 > 0:

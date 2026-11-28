@@ -28,6 +28,9 @@ class ChartEntry:
     universe_id: int
     root_place_id: int | None
     name: str | None
+    player_count: int | None = None
+    up_votes: int | None = None
+    down_votes: int | None = None
 
 
 class ExploreParseError(Exception):
@@ -62,7 +65,9 @@ def fetch_charts(client: RobloxClient, max_pages: int = 12) -> list[ChartEntry]:
                 rank += 1
                 if rank > config.CHART_TOP_N:
                     break
-                entries.append(ChartEntry(sort_id, name, rank, int(uid), game.get("rootPlaceId"), game.get("name")))
+                entries.append(ChartEntry(sort_id, name, rank, int(uid), game.get("rootPlaceId"), game.get("name"),
+                                          game.get("playerCount"), game.get("totalUpVotes"),
+                                          game.get("totalDownVotes")))
         token = data.get("nextSortsPageToken")
         if not token:
             break

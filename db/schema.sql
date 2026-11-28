@@ -33,6 +33,9 @@ create table if not exists games (
 );
 -- columns added after the first version (safe to re-run)
 alter table games add column if not exists group_checked_at timestamptz;
+-- set when a dropped game comes back (rising again on Up-and-Coming); restarts its grace period
+alter table games add column if not exists reactivated_at timestamptz;
+-- discovered_via can now also be 'late_bloomer' (older game found on Up-and-Coming)
 
 create index if not exists games_created_at_idx on games (created_at);
 create index if not exists games_status_idx     on games (status);
@@ -85,6 +88,11 @@ create table if not exists chart_positions (
     universe_id  bigint not null,
     primary key (ts, sort_id, rank)
 );
+-- players and votes come free with each chart entry: they power the Top & Trending page,
+-- including old games we don't track
+alter table chart_positions add column if not exists player_count integer;
+alter table chart_positions add column if not exists up_votes bigint;
+alter table chart_positions add column if not exists down_votes bigint;
 create index if not exists chart_positions_ts_sort_idx on chart_positions (ts, sort_id);
 create index if not exists chart_positions_uid_idx     on chart_positions (universe_id, ts);
 

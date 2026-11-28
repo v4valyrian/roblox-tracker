@@ -85,6 +85,22 @@ db/schema.sql       tables, indexes, built-in keywords, row level security
 db/views.sql        v_game_metrics (materialized, refreshed hourly)
 ```
 
+## Which games are tracked
+
+- **New games:** discovery adds any game *created* in the last 60 days (`MAX_GAME_AGE_DAYS`).
+  Roblox has no public release date, only `created` (when the game was made in Studio).
+  A game can sit private for a while before release, so "days old" can overstate how new it is.
+- **Late bloomers:** any game on **Up-and-Coming** is added whatever its age (marked
+  `discovered_via = late_bloomer`). This also catches games created long ago but released recently.
+- **Keep or drop:** past 60 days old (`TRACK_MAX_AGE_DAYS`), a game is kept only while it's still
+  rising: 7-day growth of at least +20% (`KEEP_GROWTH_PCT`), or on Up-and-Coming, Top Trending or a
+  "Trending in …" chart in the last 24h. Otherwise it's dropped (`aged_out`): no more tracking,
+  history kept, hidden from the dashboard. A dropped game comes back if it reappears on Up-and-Coming.
+  Newly added or returning games get 14 days' grace (`NEW_GAME_GRACE_DAYS`). Pinned games are never dropped.
+- **Every chart game** (old giants included) gets its rank, CCU and likes stored each hour from the
+  chart data itself, at no extra cost. That's for the Top & Trending page. Rows for games we
+  don't track are pruned after 7 days.
+
 ## Notes and differences from the spec
 
 Endpoint shapes were checked live on 2026-11-26:

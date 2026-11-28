@@ -92,7 +92,16 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
                 (ids, config.DISCOVERY_MAX_AGE_DAYS),
             )
             retry = {r[0] for r in cur.fetchall()}
-        to_fetch = [u for u in ids if u not in known or u in retry]
+            # late bloomers: games on a momentum chart (Up-and-Coming) are added whatever their age
+            lb_sort = {}
+            for c in charts:
+                if c.sort_id in config.LATE_BLOOMER_SORTS:
+                    lb_sort.setdefault(c.universe_id, c.sort_id)
+            lb_missing: set[int] = set()
+            if lb_sort:
+                cur.execute("select universe_id from games where universe_id = any(%s)", (list(lb_sort),))
+                lb_missing = set(lb_sort) - {r[0] for r in cur.fetchall()}
+        to_fetch = [u for u in ids if u not in known or u in retry or u in lb_missing]
         stats = api.get_games(client, to_fetch) if to_fetch else {}
         job.note(f"candidates: {len(ids)} unique, {len(to_fetch)} looked up, {len(stats)} returned")
 
@@ -109,6 +118,8 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
             if f["created_at"] and f["created_at"] >= cutoff:
                 via, kw = candidates.get(uid, ("search", None))
                 new_games.append({**f, "discovered_via": via, "discovered_keyword": kw})
+            elif uid in lb_missing:
+                new_games.append({**f, "discovered_via": "late_bloomer", "discovered_keyword": lb_sort[uid]})
 
         with conn.cursor() as cur:
             if known_rows:
@@ -133,13 +144,24 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
                 )
                 if cur.rowcount:
                     job.note(f"{cur.rowcount} paused games back to active (on a chart)")
+            # a dropped (aged out) game comes back when it is rising again on a momentum chart
+            if lb_sort:
+                cur.execute(
+                    "update games set status = 'active', reactivated_at = %s "
+                    "where status = 'aged_out' and universe_id = any(%s)",
+                    (ts, list(lb_sort)),
+                )
+                if cur.rowcount:
+                    job.note(f"{cur.rowcount} dropped games back to active (rising again on Up-and-Coming)")
 
-            # positions
+            # positions, with the players and votes the chart payload carries for free
             if charts:
                 cur.executemany(
-                    "insert into chart_positions (ts, sort_id, sort_name, rank, universe_id) "
-                    "values (%s, %s, %s, %s, %s) on conflict do nothing",
-                    [(ts, c.sort_id, c.sort_name, c.rank, c.universe_id) for c in charts],
+                    "insert into chart_positions (ts, sort_id, sort_name, rank, universe_id, "
+                    "player_count, up_votes, down_votes) "
+                    "values (%s, %s, %s, %s, %s, %s, %s, %s) on conflict do nothing",
+                    [(ts, c.sort_id, c.sort_name, c.rank, c.universe_id, c.player_count, c.up_votes,
+                      c.down_votes) for c in charts],
                 )
             if results:
                 cur.executemany(
@@ -154,6 +176,7 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         if new_games:
             names = ", ".join(f"{g['name']} ({g['universe_id']})" for g in new_games[:15])
             more = f" and {len(new_games) - 15} more" if len(new_games) > 15 else ""
-            job.note(f"NEW games added: {len(new_games)}: {names}{more}")
+            n_lb = sum(1 for g in new_games if g["discovered_via"] == "late_bloomer")
+            job.note(f"NEW games added: {len(new_games)} ({n_lb} late bloomers): {names}{more}")
         else:
             job.note("no new games this run")
