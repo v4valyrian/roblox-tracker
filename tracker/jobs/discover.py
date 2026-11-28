@@ -7,7 +7,7 @@ from datetime import datetime, timedelta
 
 import psycopg
 
-from .. import config
+from .. import alerts, config
 from ..db import STATIC_COLUMNS, game_static_fields
 from ..http import RobloxClient, RobloxError
 from ..roblox import api, explore, search
@@ -77,6 +77,7 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         ids = list(candidates)
         if not ids:
             job.error("no candidates from charts or search this run")
+            _process_track_requests(conn, client, ts, job)
             return
 
         with conn.cursor() as cur:
@@ -138,6 +139,11 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
             # space saver: a paused game comes back when it shows up on a Chart
             chart_ids = list({c.universe_id for c in charts})
             if chart_ids:
+                # launch speed: first time each tracked game is seen on any chart
+                cur.execute(
+                    "update games set first_chart_at = %s where first_chart_at is null and universe_id = any(%s)",
+                    (ts, chart_ids),
+                )
                 cur.execute(
                     "update games set status = 'active' where status = 'paused' and universe_id = any(%s)",
                     (chart_ids,),
@@ -176,7 +182,61 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         if new_games:
             names = ", ".join(f"{g['name']} ({g['universe_id']})" for g in new_games[:15])
             more = f" and {len(new_games) - 15} more" if len(new_games) > 15 else ""
-            n_lb = sum(1 for g in new_games if g["discovered_via"] == "late_bloomer")
-            job.note(f"NEW games added: {len(new_games)} ({n_lb} late bloomers): {names}{more}")
+            late = [g for g in new_games if g["discovered_via"] == "late_bloomer"]
+            job.note(f"NEW games added: {len(new_games)} ({len(late)} late bloomers): {names}{more}")
+            if late:
+                alerts.fire(conn, "late_bloomers",
+                            ", ".join(g["name"] or str(g["universe_id"]) for g in late[:10])
+                            + " showed up on Up-and-Coming and are now tracked.",
+                            title=f"{len(late)} older game{'s are' if len(late) > 1 else ' is'} rising again")
         else:
             job.note("no new games this run")
+
+        _process_track_requests(conn, client, ts, job)
+
+
+def _process_track_requests(conn: psycopg.Connection, client: RobloxClient, ts: datetime, job: JobRun) -> None:
+    """"+ Track it" / Pin clicks from the dashboard: add or re-activate those games."""
+    with conn.cursor() as cur:
+        cur.execute("select universe_id, pin from track_requests where processed_at is null")
+        reqs = dict(cur.fetchall())
+        if not reqs:
+            return
+        cur.execute("select universe_id from games where universe_id = any(%s)", (list(reqs),))
+        existing = {r[0] for r in cur.fetchall()}
+    missing = [u for u in reqs if u not in existing]
+    stats = api.get_games(client, missing) if missing else {}
+    cols = ["universe_id", *STATIC_COLUMNS, "discovered_via", "status", "first_seen_at"]
+    results = []
+    with conn.cursor() as cur:
+        for uid, pin in reqs.items():
+            if uid in existing:
+                cur.execute(
+                    """update games set status = case when %s then 'pinned'
+                                                      when status in ('aged_out', 'paused') then 'active'
+                                                      else status end,
+                                        reactivated_at = case when status in ('aged_out', 'paused')
+                                                              then %s else reactivated_at end
+                       where universe_id = %s""",
+                    (pin, ts, uid),
+                )
+                results.append((ts, "already known: tracking (re)started" + (", pinned" if pin else ""), uid))
+            elif uid in stats:
+                f = game_static_fields(stats[uid])
+                row = {**f, "discovered_via": "manual", "status": "pinned" if pin else "active", "first_seen_at": ts}
+                cur.execute(
+                    f"insert into games ({', '.join(cols)}) values ({', '.join(['%s'] * len(cols))}) "
+                    "on conflict (universe_id) do nothing",
+                    [row[c] for c in cols],
+                )
+                cur.execute(
+                    "insert into known_universes (universe_id, root_place_id, name, created_at) "
+                    "values (%s, %s, %s, %s) on conflict do nothing",
+                    (uid, f["root_place_id"], f["name"], f["created_at"]),
+                )
+                results.append((ts, "added" + (" and pinned" if pin else ""), uid))
+            else:
+                results.append((ts, "not found on Roblox (deleted or private?)", uid))
+        cur.executemany("update track_requests set processed_at = %s, result = %s where universe_id = %s", results)
+    conn.commit()
+    job.note(f"track requests: {len(results)} processed")

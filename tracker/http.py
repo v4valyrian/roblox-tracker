@@ -38,6 +38,7 @@ DEFAULT_LIMITS: dict[str, tuple[float, float]] = {
     "explore": (30, 30),
     "search": (30, 30),
     "groups": (10, 2),
+    "creator_games": (10, 40),
     "places": (20, 20),
 }
 TRIES_ON_429 = 8  # 429 pauses: 10, 20, 30, 30, 30, 30, 30 s (about 3 min) before giving up

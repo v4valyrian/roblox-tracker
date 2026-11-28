@@ -105,3 +105,44 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
                             "where creator_type = 'Group' and creator_id = %s", sizes)
         conn.commit()
         job.note(f"group sizes for {len(sizes)}/{len(groups)} groups this run")
+
+        # studio track record: each creator's public games, stalest first
+        with conn.cursor() as cur:
+            cur.execute(
+                """select g.creator_id, g.creator_type
+                   from games g
+                   left join creator_stats c on c.creator_id = g.creator_id and c.creator_type = g.creator_type
+                   where g.status in ('active', 'pinned') and g.creator_id is not null and g.creator_type is not null
+                     and (c.checked_at is null or c.checked_at < now() - make_interval(days => %s))
+                   group by 1, 2
+                   order by min(c.checked_at) nulls first
+                   limit %s""",
+                (config.CREATOR_RECHECK_DAYS, config.CREATORS_MAX_PER_RUN),
+            )
+            creators = cur.fetchall()
+        rows = []
+        for cid, ctype in creators:
+            try:
+                cg = api.get_creator_games(client, cid, ctype)
+            except RobloxError:
+                continue
+            except Exception as exc:
+                job.error(f"creator {ctype} {cid}: {exc}")
+                continue
+            hits = [g for g in cg if (g.get("placeVisits") or 0) >= config.HIT_VISITS]
+            best = max(cg, key=lambda g: g.get("placeVisits") or 0, default=None)
+            rows.append((cid, ctype, len(cg), [int(g["id"]) for g in hits],
+                         best.get("name") if best else None, best.get("placeVisits") if best else None, ts))
+        with conn.cursor() as cur:
+            cur.executemany(
+                """insert into creator_stats (creator_id, creator_type, games_count, hit_ids, best_game_name,
+                                              best_game_visits, checked_at)
+                   values (%s, %s, %s, %s, %s, %s, %s)
+                   on conflict (creator_id, creator_type) do update set
+                       games_count = excluded.games_count, hit_ids = excluded.hit_ids,
+                       best_game_name = excluded.best_game_name, best_game_visits = excluded.best_game_visits,
+                       checked_at = excluded.checked_at""",
+                rows,
+            )
+        conn.commit()
+        job.note(f"studio track record for {len(rows)}/{len(creators)} creators this run")

@@ -19,7 +19,7 @@ import os
 import re
 import sys
 
-from . import config, db
+from . import config, db, formats
 from .http import RobloxClient, RobloxError
 from .jobs import discover, enrich_6h, enrich_daily, maintain, track
 from .roblox import api
@@ -57,6 +57,11 @@ def cmd_hourly(conn) -> int:
             track.run(conn, client, ts, only_new=True)
         except Exception:
             pass  # logged in run_log; discovery failing must not fail the hourly data
+    try:
+        formats.detect(conn)  # cheap: words shared across game names
+    except Exception as exc:
+        conn.rollback()
+        log.error("format detection failed: %s", exc)
     _refresh(conn)
     _write_github_summary(conn, first_run_id)
     return 1 if track_failed else 0

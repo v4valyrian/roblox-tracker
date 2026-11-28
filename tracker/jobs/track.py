@@ -73,6 +73,19 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime, only_new: 
                 # static info refresh rides along: keep games current (name, genre, creator, ...)
                 sets = ", ".join(f"{c} = coalesce(%s, {c})" for c in STATIC_COLUMNS)
                 cur.executemany(f"update games set {sets} where universe_id = %s", updates)
+            # launch speed: the first time a game is seen at 1,000+ CCU. "Upper" = it was already
+            # past 1,000 the first time we ever saw it, so the real day is at most this one.
+            cur.execute(
+                """update games g
+                      set first_1k_at = %(ts)s,
+                          first_1k_upper = not exists (select 1 from snapshots s2
+                                                       where s2.universe_id = g.universe_id
+                                                         and s2.ts < %(ts)s and s2.playing < 1000)
+                    where g.first_1k_at is null
+                      and exists (select 1 from snapshots s where s.universe_id = g.universe_id
+                                  and s.ts = %(ts)s and s.playing >= 1000)""",
+                {"ts": ts},
+            )
         conn.commit()
 
         job.note(f"{len(snapshots)}/{len(ids)} games snapshotted, {len(votes)} with votes, "

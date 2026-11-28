@@ -101,6 +101,24 @@ db/views.sql        v_game_metrics (materialized, refreshed hourly)
   chart data itself, at no extra cost. That's for the Top & Trending page. Rows for games we
   don't track are pruned after 7 days.
 
+## Data for the dashboard (Phase 2)
+
+| View | One row per | Used by |
+|---|---|---|
+| `v_game_metrics` (materialized) | tracked game | Rising now, game page: CCU, growth (24h / 7d / 15d / 30d / since first seen), momentum, from peak, traffic, likes, favs/1k, session, days to 1k and to first chart (with "upper bound" flags), charts, Top Earning, studio hits, passes, tags, formats |
+| `v_formats` | format or tag | Trends: games, launches per week, wave stage, CCU, average growth / from peak / likes / favs, top 3 games |
+| `v_chart_now` | game on a Roblox chart (old games too) | Top & Trending: rank, CCU, likes, rank 24h / 7d ago and at first data, tracked or not, icon |
+
+- **Formats** (`tracker/formats.py`, hourly): words or two-word phrases shared by 3+ tracked games'
+  names (`MIN_FORMAT_GAMES`). Set `formats.hidden = true` to hide noise like "World".
+- **Your tags and build effort**: the `tags` / `game_tags` tables and `games.build_effort`.
+- **"+ Track it"**: the dashboard inserts into `track_requests`, and the next hourly run adds the game.
+- **Studio track record**: `creator_stats`, a creator's public games, re-checked weekly. An
+  "earlier hit" is another game with 1M+ visits.
+- **Notifications** (bell inbox): the `alerts` table. Kinds: late bloomers, the daily new-games
+  count, new games in a watched format or tag, and tracker problems.
+- Server stats are no longer collected (rate-limited and not useful for spotting trends).
+
 ## Notes and differences from the spec
 
 Endpoint shapes were checked live on 2026-11-26:

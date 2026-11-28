@@ -53,7 +53,7 @@ MIN_PLAYERS_DAY7 = _int("MIN_PLAYERS_DAY7", 0)
 DB_SIZE_ALERT_MB = _int("DB_SIZE_ALERT_MB", 400)
 RAW_SNAPSHOT_DAYS = _int("RAW_SNAPSHOT_DAYS", 14)
 # Chart/search positions of games we do not track are only kept this long.
-UNTRACKED_POSITIONS_DAYS = _int("UNTRACKED_POSITIONS_DAYS", 7)
+UNTRACKED_POSITIONS_DAYS = _int("UNTRACKED_POSITIONS_DAYS", 8)  # 8 so "rank 7 days ago" works
 
 SEARCH_TOP_N = _int("SEARCH_TOP_N", 50)
 # Each discover run searches 1/N of the keywords (stalest first), so every keyword is
@@ -72,6 +72,13 @@ SERVERS_MAX_PER_RUN = _int("SERVERS_MAX_PER_RUN", 15)
 # The groups endpoint allows only ~1 call/min after a short burst (measured 2026-11-26).
 # Group sizes change slowly, so each daily run refreshes N groups: never-checked first, then oldest.
 GROUPS_MAX_PER_RUN = _int("GROUPS_MAX_PER_RUN", 10)
+# Studio track record: each creator's public games are re-checked weekly, N creators per daily run.
+# A "hit" is a game with at least HIT_VISITS visits (Roblox keeps no CCU history for old games).
+CREATORS_MAX_PER_RUN = _int("CREATORS_MAX_PER_RUN", 80)
+CREATOR_RECHECK_DAYS = _int("CREATOR_RECHECK_DAYS", 7)
+HIT_VISITS = _int("HIT_VISITS", 1_000_000)
+# Formats: a word/phrase shared by at least this many tracked games becomes a format.
+MIN_FORMAT_GAMES = _int("MIN_FORMAT_GAMES", 3)
 ENDPOINT_FAIL_ALERT_RUNS = _int("ENDPOINT_FAIL_ALERT_RUNS", 3)
 
 USER_AGENT = os.environ.get(

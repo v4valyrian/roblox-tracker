@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import psycopg
 
-from .. import alerts, config
+from .. import alerts, config, formats
 from ..db import refresh_metrics
 from ..runlog import JobRun
 
@@ -86,6 +86,21 @@ def run(conn: psycopg.Connection) -> None:
         cur.execute("delete from run_log where started_at < now() - interval '30 days'")
         conn.commit()
 
+        # 5b. formats (also refreshed hourly) and the daily "new games" notification
+        res = formats.detect(conn)
+        job.note(f"formats: {res['formats']} detected")
+        cur.execute(
+            """select count(*), count(*) filter (where discovered_via = 'late_bloomer'),
+                      string_agg(name, ', ' order by first_seen_at desc) filter (where discovered_via <> 'late_bloomer')
+               from games where first_seen_at > now() - interval '24 hours'"""
+        )
+        n_new, n_late, names = cur.fetchone()
+        if n_new:
+            alerts.fire(conn, "new_games",
+                        (names or "")[:400] + (" …" if names and len(names) > 400 else ""),
+                        title=f"{n_new} new games found in the last 24 hours"
+                              + (f" ({n_late} late bloomers)" if n_late else ""))
+
         # 6. refresh metrics
         refresh_metrics(conn)
         job.note("v_game_metrics refreshed")
@@ -99,5 +114,6 @@ def run(conn: psycopg.Connection) -> None:
             if not cur.fetchone():
                 alerts.fire(conn, "db_size",
                             f"Database is {size_mb:.0f} MB (warning at {config.DB_SIZE_ALERT_MB} MB, "
-                            "Supabase free limit 500 MB). Time to move to the VPS.")
+                            "Supabase free limit 500 MB). Time to move to the VPS.",
+                            title="Tracker: database almost full")
         conn.commit()

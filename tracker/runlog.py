@@ -95,4 +95,5 @@ def record_endpoint_health(conn: psycopg.Connection, endpoint: str, ok: bool, er
     # alert when it first reaches N, then once a day (hourly runs) while still broken
     if failures == n or (failures > n and (failures - n) % 24 == 0):
         alerts.fire(conn, "endpoint_failing",
-                    f"{endpoint} has failed {failures} runs in a row. Last error: {error[:300]}")
+                    f"It has failed {failures} runs in a row. Last error: {error[:300]}",
+                    title=f"Tracker: {endpoint} is failing")

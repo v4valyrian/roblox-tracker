@@ -198,6 +198,91 @@ create table if not exists saved_views (
     sort        text,
     created_at  timestamptz not null default now()
 );
+alter table saved_views add column if not exists period text not null default '7d';
+alter table saved_views add column if not exists notify boolean not null default false;
+
+-- ---------------------------------------------------------------------------
+-- Phase 2 data layer
+-- ---------------------------------------------------------------------------
+-- launch-speed milestones (set by track / discover; "upper" = it was already past the
+-- milestone when the tracker first saw it, so the real number is at most this)
+alter table games add column if not exists first_1k_at timestamptz;
+alter table games add column if not exists first_1k_upper boolean;
+alter table games add column if not exists first_chart_at timestamptz;
+-- your own judgement of how hard a game would be to copy
+alter table games add column if not exists build_effort text
+    check (build_effort in ('low', 'medium', 'high'));
+
+-- a creator's public games, for "earlier hits" (games with 1M+ visits)
+create table if not exists creator_stats (
+    creator_id     bigint not null,
+    creator_type   text not null,              -- User / Group
+    games_count    integer,
+    hit_ids        bigint[] not null default '{}',   -- universe ids with 1M+ visits
+    best_game_name text,
+    best_game_visits bigint,
+    checked_at     timestamptz,
+    primary key (creator_id, creator_type)
+);
+
+-- your style tags (e.g. "Low effort", "Horror chase")
+create table if not exists tags (
+    tag_id      bigserial primary key,
+    name        text not null unique,
+    watched     boolean not null default false,
+    last_alert_count integer,
+    created_at  timestamptz not null default now()
+);
+create table if not exists game_tags (
+    universe_id bigint not null,
+    tag_id      bigint not null references tags (tag_id) on delete cascade,
+    added_at    timestamptz not null default now(),
+    primary key (universe_id, tag_id)
+);
+
+-- formats found automatically from words repeated across game names (maintain job)
+create table if not exists formats (
+    format_id         bigserial primary key,
+    phrase            text not null unique,    -- normalized words, e.g. "ragdoll", "throw"
+    label             text not null,           -- shown name, e.g. "Throw …", "… Animals"
+    hidden            boolean not null default false,
+    watched           boolean not null default false,
+    last_alert_count  integer,
+    first_detected_at timestamptz not null default now(),
+    last_detected_at  timestamptz
+);
+create table if not exists game_formats (
+    universe_id bigint not null,
+    format_id   bigint not null references formats (format_id) on delete cascade,
+    primary key (universe_id, format_id)
+);
+
+-- "+ Track it" from the dashboard: the next hourly run adds the game (the dashboard never calls Roblox)
+create table if not exists track_requests (
+    universe_id  bigint primary key,
+    pin          boolean not null default false,
+    requested_at timestamptz not null default now(),
+    processed_at timestamptz,
+    result       text
+);
+
+-- notifications shown in the dashboard's bell inbox
+alter table alerts add column if not exists title text;
+
+-- icons for chart games we don't track (Top & Trending page)
+alter table known_universes add column if not exists icon_url text;
+
+-- backfill milestones from history we already have (no-ops once filled)
+update games g
+   set first_1k_at = x.ts,
+       first_1k_upper = not exists (select 1 from snapshots s2 where s2.universe_id = g.universe_id
+                                    and s2.ts < x.ts and s2.playing < 1000)
+  from (select universe_id, min(ts) as ts from snapshots where playing >= 1000 group by 1) x
+ where x.universe_id = g.universe_id and g.first_1k_at is null;
+update games g
+   set first_chart_at = x.ts
+  from (select universe_id, min(ts) as ts from chart_positions group by 1) x
+ where x.universe_id = g.universe_id and g.first_chart_at is null;
 
 -- ---------------------------------------------------------------------------
 -- Built-in genre sweep (covers all of Roblox). Add more from the dashboard later.
@@ -223,7 +308,8 @@ declare t text;
 begin
     foreach t in array array['games','known_universes','snapshots','snapshots_daily','chart_positions',
                              'search_positions','game_changes','badge_stats','game_passes','server_stats',
-                             'keywords','alerts','run_log','endpoint_health','saved_views']
+                             'keywords','alerts','run_log','endpoint_health','saved_views',
+                             'creator_stats','tags','game_tags','formats','game_formats','track_requests']
     loop
         execute format('alter table %I enable row level security', t);
     end loop;

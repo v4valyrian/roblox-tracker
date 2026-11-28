@@ -115,6 +115,24 @@ def get_group_member_count(client: RobloxClient, group_id: int) -> int | None:
     return data.get("memberCount")
 
 
+def get_creator_games(client: RobloxClient, creator_id: int, creator_type: str,
+                      max_pages: int = 3) -> list[dict[str, Any]]:
+    """A creator's public games: {id, name, created, placeVisits, ...}. Verified 2026-11-28."""
+    kind = "groups" if creator_type == "Group" else "users"
+    games: list[dict[str, Any]] = []
+    cursor = None
+    for _ in range(max_pages):
+        params: dict[str, Any] = {"accessFilter": "Public", "limit": 50, "sortOrder": "Desc"}
+        if cursor:
+            params["cursor"] = cursor
+        data = client.get_json("creator_games", f"https://games.roblox.com/v2/{kind}/{creator_id}/games", params)
+        games.extend(data.get("data") or [])
+        cursor = data.get("nextPageCursor")
+        if not cursor:
+            break
+    return games
+
+
 def place_to_universe(client: RobloxClient, place_id: int) -> int | None:
     data = client.get_json("places", f"https://apis.roblox.com/universes/v1/places/{place_id}/universe")
     return data.get("universeId")
