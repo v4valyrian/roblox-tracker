@@ -220,7 +220,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     p = argparse.ArgumentParser(prog="python -m tracker")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("init-db", "scheduler", "hourly", "discover", "track", "enrich-6h", "enrich-daily",
+    for name in ("init-db", "scheduler", "dashboard-role", "hourly", "discover", "track", "enrich-6h", "enrich-daily",
                  "maintain", "daily", "status"):
         sub.add_parser(name)
     add = sub.add_parser("add-game")
@@ -235,6 +235,10 @@ def main(argv: list[str] | None = None) -> int:
             return 0
         if args.cmd == "scheduler":
             return cmd_scheduler(conn)
+        if args.cmd == "dashboard-role":
+            db.apply_sql_file(conn, config.ROOT / "db" / "dashboard_role.sql")
+            print("dashboard_app role and its permissions are ready (set its password in Supabase)")
+            return 0
         if args.cmd == "hourly":
             return cmd_hourly(conn)
         if args.cmd == "daily":

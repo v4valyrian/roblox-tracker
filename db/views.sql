@@ -390,7 +390,8 @@ left join chart_positions rf  on rf.ts  = p.ts_first and rf.sort_id  = cp.sort_i
 where cp.ts = t.now_ts;
 
 
--- Supabase: keep every view away from the public API key (the dashboard reads server-side)
+-- Supabase: keep every view away from the public API key (the dashboard reads server-side),
+-- and give the dashboard's own login read access again (recreating a view drops its grants)
 do $$
 declare v text; r text;
 begin
@@ -400,5 +401,8 @@ begin
                 execute format('revoke all on %I from %I', v, r);
             end if;
         end loop;
+        if exists (select 1 from pg_roles where rolname = 'dashboard_app') then
+            execute format('grant select on %I to dashboard_app', v);
+        end if;
     end loop;
 end $$;

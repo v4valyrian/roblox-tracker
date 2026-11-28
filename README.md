@@ -108,6 +108,18 @@ db/views.sql        v_game_metrics (materialized, refreshed hourly)
   chart data itself, at no extra cost. That's for the Top & Trending page. Rows for games we
   don't track are pruned after 7 days.
 
+## Dashboard (`dashboard/`, Next.js on Vercel)
+
+Pages: Rising now, Top & Trending, Trends, game page, Launch benchmarks, Settings. It reads Supabase
+**server-side** with its own limited login `dashboard_app` (`db/dashboard_role.sql`): it reads
+everything and can only change your tags, build effort, pins, saved views, watches, track
+requests, search terms and notification read state. It never calls Roblox.
+
+- Local: `npm --prefix dashboard install`, then `npm --prefix dashboard run dev`. It reads
+  `DATABASE_URL` from the root `.env`, and opens without a password when `DASHBOARD_PASSWORD` isn't set.
+- Vercel: Root Directory `dashboard`, env vars `DATABASE_URL` (Session pooler string with user
+  `dashboard_app.<project-ref>`) and `DASHBOARD_PASSWORD`. Region `lhr1` (next to Supabase, see `vercel.json`).
+
 ## Data for the dashboard (Phase 2)
 
 | View | One row per | Used by |
