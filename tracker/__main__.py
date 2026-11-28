@@ -33,6 +33,19 @@ def cmd_init_db(conn) -> None:
     print("schema and v_game_metrics are ready")
 
 
+def cmd_scheduler(conn) -> int:
+    """Install / refresh the Supabase pg_cron jobs that start the GitHub workflows."""
+    db.apply_sql_file(conn, config.ROOT / "db" / "scheduler.sql")
+    with conn.cursor() as cur:
+        cur.execute("select jobname, schedule, active from cron.job where jobname like 'tracker-%' order by 1")
+        for name, sched, active in cur.fetchall():
+            print(f"  {name:<18} {sched:<14} {'active' if active else 'inactive'}")
+        cur.execute("select count(*) from vault.secrets where name = 'github_dispatch_token'")
+        has_token = cur.fetchone()[0] > 0
+    print("GitHub token in Vault:", "yes" if has_token else "NOT YET (see db/scheduler.sql)")
+    return 0
+
+
 def _refresh(conn) -> None:
     try:
         db.refresh_metrics(conn)
@@ -202,7 +215,7 @@ def main(argv: list[str] | None = None) -> int:
     logging.getLogger("httpx").setLevel(logging.WARNING)
     p = argparse.ArgumentParser(prog="python -m tracker")
     sub = p.add_subparsers(dest="cmd", required=True)
-    for name in ("init-db", "hourly", "discover", "track", "enrich-6h", "enrich-daily",
+    for name in ("init-db", "scheduler", "hourly", "discover", "track", "enrich-6h", "enrich-daily",
                  "maintain", "daily", "status"):
         sub.add_parser(name)
     add = sub.add_parser("add-game")
@@ -215,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.cmd == "init-db":
             cmd_init_db(conn)
             return 0
+        if args.cmd == "scheduler":
+            return cmd_scheduler(conn)
         if args.cmd == "hourly":
             return cmd_hourly(conn)
         if args.cmd == "daily":

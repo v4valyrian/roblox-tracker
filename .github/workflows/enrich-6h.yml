@@ -1,8 +1,7 @@
-name: every 6 hours (servers, icons, thumbnails)
+name: every 6 hours (icons, thumbnails)
 
 on:
-  schedule:
-    - cron: "37 */6 * * *"
+  # Started every 6 hours at :37 UTC by Supabase pg_cron (db/scheduler.sql).
   workflow_dispatch:
 
 concurrency:

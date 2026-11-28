@@ -1,8 +1,7 @@
 name: daily (badges, passes, groups + maintenance)
 
 on:
-  schedule:
-    - cron: "23 4 * * *"     # 04:23 UTC
+  # Started daily at 04:23 UTC by Supabase pg_cron (db/scheduler.sql).
   workflow_dispatch:
 
 concurrency:
