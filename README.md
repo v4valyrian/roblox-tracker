@@ -8,6 +8,13 @@ computes growth, quality and retention metrics from that history. See
 
 ## What runs when
 
+**Supabase is the clock.** GitHub's own `schedule:` trigger skipped every slot on this repo, so a
+Supabase `pg_cron` job calls GitHub's API to start each workflow on time (`db/scheduler.sql`,
+installed with `python -m tracker scheduler`). It uses a fine-grained GitHub token (Actions: read
+and write on this repo only) stored in Supabase Vault as `github_dispatch_token`. **The token
+expires**: when it does, runs stop. Replace it with the one-liner at the top of `db/scheduler.sql`.
+The times below are the cron times (UTC).
+
 | Workflow | Schedule (UTC) | Command | Does |
 | --- | --- | --- | --- |
 | `hourly.yml` | every hour at :07 | `python -m tracker hourly` | track (stats + votes for all games) → discover (charts + search sweep) → track_new (first snapshot of games just found) → refresh `v_game_metrics` |
