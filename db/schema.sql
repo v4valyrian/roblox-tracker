@@ -301,6 +301,18 @@ create table if not exists dispatch_log (
     outcome       text            -- ran / rejected / missed / unknown
 );
 
+-- slow keyword search sent by Supabase itself (db/scheduler.sql, search_trickle): one search every
+-- 2 minutes from Supabase's address, because GitHub's shared addresses are almost always blocked.
+-- The hourly run reads the answers (tracker/jobs/discover.py) and fills processed_at.
+create table if not exists search_requests (
+    request_id    bigint primary key,
+    keyword       text not null,
+    requested_at  timestamptz not null default now(),
+    status_code   integer,
+    processed_at  timestamptz
+);
+create index if not exists search_requests_open_idx on search_requests (requested_at) where processed_at is null;
+
 -- Categories page: the genre of every game seen on a chart (old games too)
 alter table known_universes add column if not exists genre text;
 alter table known_universes add column if not exists genre_l2 text;
@@ -362,7 +374,7 @@ begin
                              'search_positions','game_changes','badge_stats','game_passes','server_stats',
                              'keywords','alerts','run_log','endpoint_health','saved_views',
                              'creator_stats','tags','game_tags','formats','game_formats','track_requests',
-                             'track_place_requests','chart_daily','dispatch_log']
+                             'track_place_requests','chart_daily','dispatch_log','search_requests']
     loop
         execute format('alter table %I enable row level security', t);
     end loop;

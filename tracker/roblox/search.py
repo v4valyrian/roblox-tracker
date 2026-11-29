@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
+from datetime import datetime
 
 from .. import config
 from ..http import RobloxClient
@@ -25,6 +26,7 @@ class SearchEntry:
     universe_id: int
     root_place_id: int | None
     name: str | None
+    ts: datetime | None = None  # when it was searched, if not this run (Supabase's slow search)
 
 
 class SearchParseError(Exception):
@@ -44,23 +46,31 @@ def search_keyword(client: RobloxClient, keyword: str, top_n: int = config.SEARC
         # give up fast on 429: on shared IPs (GitHub runners) search is often blocked, and
         # waiting minutes for it would only delay the run
         data = client.get_json(ENDPOINT, URL, params, max_429=2)
-        if not isinstance(data, dict) or "searchResults" not in data:
-            raise SearchParseError(f"unexpected omni-search shape for {keyword!r}")
-        for group in data.get("searchResults") or []:
-            if group.get("contentGroupType") != "Game":
-                continue
-            for item in group.get("contents") or []:
-                if item.get("contentType", "Game") != "Game":
-                    continue
-                uid = item.get("universeId") or item.get("contentId")
-                if not uid or int(uid) in seen:
-                    continue
-                seen.add(int(uid))
-                entries.append(SearchEntry(keyword, len(entries) + 1, int(uid),
-                                           item.get("rootPlaceId"), item.get("name")))
-                if len(entries) >= top_n:
-                    return entries
+        if parse_page(keyword, data, entries, seen, top_n):
+            return entries
         token = data.get("nextPageToken")
         if not token:
             break
     return entries
+
+
+def parse_page(keyword: str, data, entries: list[SearchEntry], seen: set[int],
+               top_n: int = config.SEARCH_TOP_N, ts: datetime | None = None) -> bool:
+    """Adds one omni-search page's games to `entries`. Returns True once top_n is reached."""
+    if not isinstance(data, dict) or "searchResults" not in data:
+        raise SearchParseError(f"unexpected omni-search shape for {keyword!r}")
+    for group in data.get("searchResults") or []:
+        if group.get("contentGroupType") != "Game":
+            continue
+        for item in group.get("contents") or []:
+            if item.get("contentType", "Game") != "Game":
+                continue
+            uid = item.get("universeId") or item.get("contentId")
+            if not uid or int(uid) in seen:
+                continue
+            seen.add(int(uid))
+            entries.append(SearchEntry(keyword, len(entries) + 1, int(uid),
+                                       item.get("rootPlaceId"), item.get("name"), ts))
+            if len(entries) >= top_n:
+                return True
+    return False

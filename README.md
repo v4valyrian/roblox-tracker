@@ -20,6 +20,7 @@ The times below are the cron times (UTC).
 | `hourly.yml` | every hour at :07 | `python -m tracker hourly` | track (stats + votes for all games) → discover (charts + search sweep) → track_new (first snapshot of games just found) → refresh `v_game_metrics` |
 | `enrich-6h.yml` | every 6 h at :37 | `python -m tracker enrich-6h` | servers (page 1), icons, thumbnails |
 | `daily.yml` | 04:23 | `python -m tracker daily` | badges (60/min), game passes, group sizes, then maintenance (rollups, aging, size check) |
+| *(Supabase only)* | every 2 min | `public.search_trickle()` | one keyword search from Supabase's own address; the next hourly run reads the answers |
 | `setup-db.yml` | manual | `python -m tracker init-db` | create/upgrade tables and the metrics view |
 
 ## Setup (one time)
@@ -56,6 +57,9 @@ The times below are the cron times (UTC).
 - **⚠️ partial** means some calls failed but the run carried on. On GitHub that's usually
   search: Roblox often rate-limits search on GitHub's shared IPs. When that happens, search gives up
   after a few seconds, charts and tracking still run, and the skipped keywords are tried first next hour.
+  Because of that, Supabase also sends one search every 2 minutes from its own address
+  (`search_trickle` in `db/scheduler.sql`, ≈1 in 3 gets through), and the hourly run reads those
+  answers. Check them with `select keyword, status_code, requested_at from search_requests order by requested_at desc limit 20;`
 - **Alerts:** if charts, search or game passes fail 3 runs in a row, or the database nears
   400 MB, a row goes into the `alerts` table (and to Discord/Telegram if `ALERT_WEBHOOK_URL` is set).
 - **From your PC:** `.\.venv\Scripts\python -m tracker status`.
@@ -144,7 +148,8 @@ Endpoint shapes were checked live on 2026-11-26:
 
 - **Charts:** `get-sorts` returns the games inline (≈5 pages via `sortsPageToken`, ≈26 sorts,
   up to 100 games each), so `get-sort-content` isn't called.
-- **Search:** returns 40 games per page; top 50 takes 2 calls (`pageToken`).
+- **Search:** returns 40 games per page; top 50 takes 2 calls (`pageToken`). Supabase's slow search
+  reads page 1 only (40 games).
 - **Genre:** Roblox's `genre` field is always `"All"` now; `genre_l1`/`genre_l2` are stored instead.
 - **Search rotation:** each hourly run searches 1/6 of the keywords (stalest first), so every
   keyword runs every 6 hours (matching "search rank every 6 hours"). This keeps the hourly

@@ -1,9 +1,11 @@
-"""discover: pull every Chart sort + the genre search sweep, add games created in the last 30 days."""
+"""discover: pull every Chart sort + the keyword search sweep (from here and from Supabase), add games
+created in the last 60 days, plus older games rising on Up-and-Coming (late bloomers)."""
 from __future__ import annotations
 
+import json
 import math
 import time
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import psycopg
 
@@ -62,11 +64,21 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
             ok_keywords.append(kw)
         if skipped:
             job.note(f"search skipped this run (retried next run): {', '.join(skipped)}")
-        if keywords:
+        # plus the slow searches Supabase sent from its own address since the last run
+        sb_results, sb_ok, sb_tried = _supabase_searches(conn, job)
+        results.extend(sb_results)
+        searched_at = {kw: ts for kw in ok_keywords}
+        for s in sb_results:
+            searched_at[s.keyword] = max(searched_at.get(s.keyword, s.ts), s.ts)
+        for kw in sb_ok:
+            searched_at.setdefault(kw, ts)
+        ok_keywords = list(dict.fromkeys(ok_keywords + sb_ok))
+        if keywords or sb_tried:
             healthy = bool(ok_keywords) and bool(results)
             record_endpoint_health(conn, search.ENDPOINT, healthy,
                                    last_err or "search returned 0 games for every keyword")
-        job.note(f"search: {len(ok_keywords)}/{len(keywords)} keywords ok, {len(results)} results")
+        job.note(f"search: {len(ok_keywords)} keywords ok ({len(sb_ok)}/{sb_tried} via Supabase, "
+                 f"{len(ok_keywords) - len(sb_ok)}/{len(keywords)} from here), {len(results)} results")
 
         # --- Candidates: first source wins (charts before search) -------------------
         candidates: dict[int, tuple[str, str]] = {}
@@ -174,11 +186,13 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
                 cur.executemany(
                     "insert into search_positions (ts, keyword, rank, universe_id) "
                     "values (%s, %s, %s, %s) on conflict do nothing",
-                    [(ts, s.keyword, s.rank, s.universe_id) for s in results],
+                    [(s.ts or ts, s.keyword, s.rank, s.universe_id) for s in results],
                 )
-            if ok_keywords:
-                cur.execute("update keywords set last_searched_at = %s where keyword = any(%s)",
-                            (ts, ok_keywords))
+            if searched_at:
+                cur.executemany(
+                    "update keywords set last_searched_at = greatest(last_searched_at, %s) where keyword = %s",
+                    [(t, kw) for kw, t in searched_at.items()],
+                )
         conn.commit()
         if new_games:
             names = ", ".join(f"{g['name']} ({g['universe_id']})" for g in new_games[:15])
@@ -195,6 +209,50 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
 
         _fill_chart_genres(conn, client, charts, job)
         _process_track_requests(conn, client, ts, job)
+
+
+def _supabase_searches(conn: psycopg.Connection, job: JobRun) -> tuple[list[search.SearchEntry], list[str], int]:
+    """Reads the answers to the searches Supabase sent (db/scheduler.sql, search_trickle).
+    Returns (results, keywords that worked, searches answered). Marks them processed."""
+    with conn.cursor() as cur:
+        try:
+            cur.execute(
+                """select r.request_id, r.keyword, r.requested_at, h.status_code, h.content
+                   from search_requests r left join net._http_response h on h.id = r.request_id
+                   where r.processed_at is null order by r.requested_at""")
+            rows = cur.fetchall()
+        except psycopg.Error as exc:  # pg_net missing (e.g. a local test database)
+            conn.rollback()
+            job.note(f"Supabase search not available: {exc}")
+            return [], [], 0
+        results: list[search.SearchEntry] = []
+        ok: list[str] = []
+        done: list[tuple[int, int | None]] = []
+        codes: dict[str, int] = {}
+        for rid, kw, at, code, content in rows:
+            if code is None and at > datetime.now(timezone.utc) - timedelta(hours=5):
+                continue  # no answer yet: read it next run
+            done.append((code, rid))
+            key = str(code) if code is not None else "no answer"
+            codes[key] = codes.get(key, 0) + 1
+            if code != 200:
+                continue
+            try:
+                entries: list[search.SearchEntry] = []
+                search.parse_page(kw, json.loads(content), entries, set(), ts=at)
+            except (TypeError, ValueError, search.SearchParseError) as exc:
+                job.error(f"Supabase search {kw!r}: {exc}")
+                continue
+            results.extend(entries)
+            ok.append(kw)
+        if done:
+            cur.executemany(
+                "update search_requests set status_code = coalesce(status_code, %s), processed_at = now() "
+                "where request_id = %s", done)
+    conn.commit()
+    if done:
+        job.note("Supabase searches: " + ", ".join(f"{n}x {c}" for c, n in sorted(codes.items())))
+    return results, list(dict.fromkeys(ok)), len(done)
 
 
 GENRE_LOOKUPS_PER_RUN = 500
