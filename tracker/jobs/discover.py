@@ -28,17 +28,24 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
             job.error(f"charts failed: {exc}")
             record_endpoint_health(conn, explore.ENDPOINT, False, str(exc))
 
-        # --- Search sweep (rotating: stalest keywords first) -----------------------
-        with conn.cursor() as cur:
-            cur.execute("select count(*) from keywords where active")
-            n_active = cur.fetchone()[0]
-            per_run = max(1, math.ceil(n_active / max(config.SEARCH_ROTATION_RUNS, 1)))
-            cur.execute(
-                "select keyword from keywords where active "
-                "order by last_searched_at nulls first, keyword limit %s",
-                (per_run,),
-            )
-            keywords = [r[0] for r in cur.fetchall()]
+        # --- Search -----------------------------------------------------------------
+        # first the slow searches Supabase sent from its own address since the last run
+        sb_results, sb_ok, sb_done = _supabase_searches(conn, job)
+        sb_tried = len(sb_done)
+        # then our own sweep (rotating: stalest keywords first), only when Supabase isn't
+        # searching: from GitHub's shared addresses it is almost always blocked anyway
+        keywords: list[str] = []
+        if not sb_tried:
+            with conn.cursor() as cur:
+                cur.execute("select count(*) from keywords where active")
+                n_active = cur.fetchone()[0]
+                per_run = max(1, math.ceil(n_active / max(config.SEARCH_ROTATION_RUNS, 1)))
+                cur.execute(
+                    "select keyword from keywords where active "
+                    "order by last_searched_at nulls first, keyword limit %s",
+                    (per_run,),
+                )
+                keywords = [r[0] for r in cur.fetchall()]
         results: list[search.SearchEntry] = []
         ok_keywords: list[str] = []
         last_err = ""
@@ -64,8 +71,6 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
             ok_keywords.append(kw)
         if skipped:
             job.note(f"search skipped this run (retried next run): {', '.join(skipped)}")
-        # plus the slow searches Supabase sent from its own address since the last run
-        sb_results, sb_ok, sb_tried = _supabase_searches(conn, job)
         results.extend(sb_results)
         searched_at = {kw: ts for kw in ok_keywords}
         for s in sb_results:
@@ -73,6 +78,8 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         for kw in sb_ok:
             searched_at.setdefault(kw, ts)
         ok_keywords = list(dict.fromkeys(ok_keywords + sb_ok))
+        if sb_tried and not sb_ok and not last_err:
+            last_err = f"all {sb_tried} Supabase searches were blocked or unanswered"
         if keywords or sb_tried:
             healthy = bool(ok_keywords) and bool(results)
             record_endpoint_health(conn, search.ENDPOINT, healthy,
@@ -89,6 +96,9 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         ids = list(candidates)
         if not ids:
             job.error("no candidates from charts or search this run")
+            with conn.cursor() as cur:
+                _mark_searches_done(cur, sb_done)
+            conn.commit()
             _process_track_requests(conn, client, ts, job)
             return
 
@@ -193,6 +203,7 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
                     "update keywords set last_searched_at = greatest(last_searched_at, %s) where keyword = %s",
                     [(t, kw) for kw, t in searched_at.items()],
                 )
+            _mark_searches_done(cur, sb_done)
         conn.commit()
         if new_games:
             names = ", ".join(f"{g['name']} ({g['universe_id']})" for g in new_games[:15])
@@ -211,9 +222,10 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         _process_track_requests(conn, client, ts, job)
 
 
-def _supabase_searches(conn: psycopg.Connection, job: JobRun) -> tuple[list[search.SearchEntry], list[str], int]:
+def _supabase_searches(conn: psycopg.Connection, job: JobRun) -> tuple[list[search.SearchEntry], list[str], list]:
     """Reads the answers to the searches Supabase sent (db/scheduler.sql, search_trickle).
-    Returns (results, keywords that worked, searches answered). Marks them processed."""
+    Returns (results, keywords that worked, answered requests). The caller marks the answered
+    requests done (_mark_searches_done) in the same transaction that saves the results."""
     with conn.cursor() as cur:
         try:
             cur.execute(
@@ -224,7 +236,7 @@ def _supabase_searches(conn: psycopg.Connection, job: JobRun) -> tuple[list[sear
         except psycopg.Error as exc:  # pg_net missing (e.g. a local test database)
             conn.rollback()
             job.note(f"Supabase search not available: {exc}")
-            return [], [], 0
+            return [], [], []
         results: list[search.SearchEntry] = []
         ok: list[str] = []
         done: list[tuple[int, int | None]] = []
@@ -245,14 +257,17 @@ def _supabase_searches(conn: psycopg.Connection, job: JobRun) -> tuple[list[sear
                 continue
             results.extend(entries)
             ok.append(kw)
-        if done:
-            cur.executemany(
-                "update search_requests set status_code = coalesce(status_code, %s), processed_at = now() "
-                "where request_id = %s", done)
     conn.commit()
     if done:
         job.note("Supabase searches: " + ", ".join(f"{n}x {c}" for c, n in sorted(codes.items())))
-    return results, list(dict.fromkeys(ok)), len(done)
+    return results, list(dict.fromkeys(ok)), done
+
+
+def _mark_searches_done(cur, done: list) -> None:
+    if done:
+        cur.executemany(
+            "update search_requests set status_code = coalesce(status_code, %s), processed_at = now() "
+            "where request_id = %s", done)
 
 
 GENRE_LOOKUPS_PER_RUN = 500
