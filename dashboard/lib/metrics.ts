@@ -147,12 +147,13 @@ export const DEFAULT_VIEW: ViewState = {
   studio: "",
   effort: "",
   search: "",
-  ranges: {},
+  // growth % on tiny games is noise (1 → 10 players = +900%), so the default view starts at 100 CCU
+  ranges: { ccu: { min: 100 } },
   sort: { key: "growth", dir: "desc" },
 };
 
 export const PRESET_VIEWS: { id: string; name: string; view: Partial<ViewState> }[] = [
-  { id: "all", name: "All tracked games", view: {} },
+  { id: "all", name: "All games with 100+ CCU", view: {} },
   { id: "early", name: "Early wave: under 14 days, momentum up", view: { ranges: { days: { max: 14 }, momentum: { min: 1 } } } },
   { id: "late", name: "Late bloomers: old games rising again", view: { kind: "late" } },
   { id: "copy", name: "Copyable: solo dev + low effort", view: { studio: "small", effort: "low" } },

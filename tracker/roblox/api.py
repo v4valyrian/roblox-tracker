@@ -32,6 +32,17 @@ def get_games(client: RobloxClient, universe_ids: Iterable[int]) -> dict[int, di
     return out
 
 
+def is_removed(client: RobloxClient, universe_id: int) -> bool:
+    """True when Roblox has taken a game down. Batched lookups silently leave such games out;
+    asked alone, Roblox answers with a placeholder (id 0, "[TITLE UNAVAILABLE]", content restricted)."""
+    data = client.get_json("games", "https://games.roblox.com/v1/games", {"universeIds": str(universe_id)})
+    items = data.get("data") or []
+    if not items:
+        return True
+    g = items[0]
+    return g.get("id") in (0, None) or (g.get("isContentRestricted") and g.get("name") == "[TITLE UNAVAILABLE]")
+
+
 def get_votes(client: RobloxClient, universe_ids: Iterable[int]) -> dict[int, tuple[int, int]]:
     out: dict[int, tuple[int, int]] = {}
     for batch in chunks(sorted(set(universe_ids))):

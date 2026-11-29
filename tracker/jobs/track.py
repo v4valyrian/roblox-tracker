@@ -5,8 +5,9 @@ from datetime import datetime
 
 import psycopg
 
+from .. import alerts
 from ..db import STATIC_COLUMNS, game_static_fields
-from ..http import RobloxClient
+from ..http import RobloxClient, RobloxError
 from ..roblox import api
 from ..runlog import JobRun
 
@@ -91,5 +92,30 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime, only_new: 
         job.note(f"{len(snapshots)}/{len(ids)} games snapshotted, {len(votes)} with votes, "
                  f"{len(changes)} changes")
         if missing:
-            job.note(f"{len(missing)} games not returned by Roblox (deleted, private or failed batch): "
-                     + ", ".join(map(str, missing[:20])))
+            job.note(f"{len(missing)} games not returned by Roblox: " + ", ".join(map(str, missing[:20])))
+            _mark_removed(conn, client, ts, missing, job)
+
+
+def _mark_removed(conn: psycopg.Connection, client: RobloxClient, ts: datetime, missing: list[int], job: JobRun) -> None:
+    """A game missing from the batch is checked on its own: if Roblox took it down, mark it removed
+    (it leaves the dashboard tables) and say so in the inbox."""
+    removed = []
+    for uid in missing[:20]:
+        try:
+            if api.is_removed(client, uid):
+                removed.append(uid)
+        except RobloxError:
+            continue  # couldn't check now; tried again next run
+    if not removed:
+        return
+    with conn.cursor() as cur:
+        cur.execute(
+            "update games set status = 'removed', removed_at = %s where universe_id = any(%s) returning name, universe_id",
+            (ts, removed),
+        )
+        names = cur.fetchall()
+    conn.commit()
+    job.note(f"{len(names)} games taken down by Roblox: " + ", ".join(n for n, _ in names))
+    for name, uid in names:
+        alerts.fire(conn, "game_removed", "Roblox took it down (content restricted). Its history is kept.",
+                    universe_id=uid, title=f"“{name}” was taken down by Roblox")

@@ -28,12 +28,13 @@ set search_path = public, extensions
 as $$
 declare
     tok text;
+    rid bigint;
 begin
     select decrypted_secret into tok from vault.decrypted_secrets where name = 'github_dispatch_token';
     if tok is null then
         raise exception 'github_dispatch_token is not in Supabase Vault yet';
     end if;
-    return net.http_post(
+    rid := net.http_post(
         url     := 'https://api.github.com/repos/v4valyrian/roblox-tracker/actions/workflows/' || workflow || '/dispatches',
         headers := jsonb_build_object(
             'Authorization', 'Bearer ' || tok,
@@ -43,6 +44,9 @@ begin
             'Content-Type', 'application/json'),
         body    := jsonb_build_object('ref', 'main')
     );
+    -- remember the trigger; the tracker fills in GitHub's answer later (tracker/scheduler_check.py)
+    insert into public.dispatch_log (request_id, workflow) values (rid, workflow);
+    return rid;
 end
 $$;
 

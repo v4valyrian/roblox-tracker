@@ -100,8 +100,9 @@ const COLS: Col[] = [
 
 const PAGE = 150;
 
+/** Presets start from the default view (incl. its 100+ CCU floor); saved views carry their own full state. */
 function fullView(v: Partial<ViewState>): ViewState {
-  return { ...DEFAULT_VIEW, ...v, ranges: { ...(v.ranges ?? {}) }, sort: v.sort ?? DEFAULT_VIEW.sort };
+  return { ...DEFAULT_VIEW, ...v, ranges: { ...DEFAULT_VIEW.ranges, ...(v.ranges ?? {}) }, sort: v.sort ?? DEFAULT_VIEW.sort };
 }
 
 export function RisingNow({
@@ -114,7 +115,7 @@ export function RisingNow({
   tags: { label: string; games: number }[];
   initialFormat?: string;
 }) {
-  const [view, setView] = useState<ViewState>({ ...DEFAULT_VIEW, format: initialFormat });
+  const [view, setView] = useState<ViewState>(fullView({ format: initialFormat }));
   const [shown, setShown] = useState(PAGE);
   const [allRanges, setAllRanges] = useState(false);
   const [colsOpen, setColsOpen] = useState(false);
@@ -304,7 +305,7 @@ export function RisingNow({
           <strong style={{ color: "var(--text)" }}>{filtered.length.toLocaleString("en-US")} games</strong> match
           {nFilters ? ` · ${nFilters} filter${nFilters > 1 ? "s" : ""} on · ` : " · "}
           sorted by {COLS.find((c) => c.key === view.sort.key)?.label(view.period).toLowerCase()}
-          {nFilters > 0 && <button type="button" className="sortbtn" style={{ marginLeft: 10, color: "var(--up)", fontWeight: 600 }} onClick={() => setView({ ...DEFAULT_VIEW, period: view.period, sort: view.sort })}>Clear filters</button>}
+          {nFilters > 0 && <button type="button" className="sortbtn" style={{ marginLeft: 10, color: "var(--up)", fontWeight: 600 }} onClick={() => setView({ ...DEFAULT_VIEW, ranges: {}, period: view.period, sort: view.sort })}>Clear all filters</button>}
         </span>
         {view.sort.key === "growth" && growthEmpty > 0 && (
           <span>— = not enough history for {period.long} yet ({growthEmpty} games, listed last)</span>

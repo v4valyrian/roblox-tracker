@@ -284,6 +284,23 @@ alter table alerts add column if not exists title text;
 -- icons for chart games we don't track (Top & Trending page)
 alter table known_universes add column if not exists icon_url text;
 
+-- 'removed' = Roblox took the game down (content restricted / title unavailable)
+alter table games drop constraint if exists games_status_check;
+alter table games add constraint games_status_check
+    check (status in ('active', 'aged_out', 'pinned', 'paused', 'removed'));
+alter table games add column if not exists removed_at timestamptz;
+
+-- every scheduler trigger and GitHub's answer (Supabase only keeps answers for 6 hours)
+create table if not exists dispatch_log (
+    request_id    bigint primary key,
+    workflow      text not null,
+    requested_at  timestamptz not null default now(),
+    status_code   integer,
+    content       text,
+    checked_at    timestamptz,
+    outcome       text            -- ran / rejected / missed / unknown
+);
+
 -- Categories page: the genre of every game seen on a chart (old games too)
 alter table known_universes add column if not exists genre text;
 alter table known_universes add column if not exists genre_l2 text;
@@ -345,7 +362,7 @@ begin
                              'search_positions','game_changes','badge_stats','game_passes','server_stats',
                              'keywords','alerts','run_log','endpoint_health','saved_views',
                              'creator_stats','tags','game_tags','formats','game_formats','track_requests',
-                             'track_place_requests','chart_daily']
+                             'track_place_requests','chart_daily','dispatch_log']
     loop
         execute format('alter table %I enable row level security', t);
     end loop;

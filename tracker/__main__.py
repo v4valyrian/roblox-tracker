@@ -19,7 +19,7 @@ import os
 import re
 import sys
 
-from . import chart_daily, config, db, formats, views_notify
+from . import chart_daily, config, db, formats, scheduler_check, views_notify
 from .http import RobloxClient, RobloxError
 from .jobs import discover, enrich_6h, enrich_daily, maintain, track
 from .roblox import api
@@ -86,6 +86,11 @@ def cmd_hourly(conn) -> int:
     except Exception as exc:
         conn.rollback()
         log.error("saved view notifications failed: %s", exc)
+    try:
+        scheduler_check.run(conn)  # did every scheduled run actually happen?
+    except Exception as exc:
+        conn.rollback()
+        log.error("scheduler check failed: %s", exc)
     _write_github_summary(conn, first_run_id)
     return 1 if track_failed else 0
 

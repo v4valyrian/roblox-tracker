@@ -19,10 +19,13 @@ export default async function RisingNowPage({ searchParams }: { searchParams: Pr
     q<{ label: string; games: number }>(`select label, games::int from v_formats where kind = 'tag' order by label`),
   ]);
   const liveById = new Map(live.map((l) => [l.universe_id, l]));
-  const rows = rawRows.map((r) => {
-    const l = liveById.get(r.universe_id);
-    return l ? { ...r, build_effort: l.build_effort, status: l.status, tags: l.tags } : r;
-  });
+  // the live status wins: a game taken down or dropped since the last hourly refresh disappears now
+  const rows = rawRows
+    .filter((r) => liveById.has(r.universe_id))
+    .map((r) => {
+      const l = liveById.get(r.universe_id)!;
+      return { ...r, build_effort: l.build_effort, status: l.status, tags: l.tags };
+    });
   const genres = [...new Set(rows.map((r) => r.genre).filter(Boolean) as string[])].sort();
   return (
     <main className="page">
