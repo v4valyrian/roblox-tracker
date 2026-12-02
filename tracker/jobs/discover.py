@@ -174,14 +174,23 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
                 if cur.rowcount:
                     job.note(f"{cur.rowcount} paused games back to active (on a chart)")
             # a dropped (aged out) game comes back when it is rising again on a momentum chart
-            if lb_sort:
+            # (the same charts that keep a game from being dropped: Up-and-Coming, Top Trending,
+            # Trending in ...)
+            momentum: dict[int, str] = {}
+            for c in charts:
+                if config.is_momentum_sort(c.sort_id):
+                    momentum.setdefault(c.universe_id, c.sort_name or c.sort_id)
+            revived: list = []
+            if momentum:
                 cur.execute(
                     "update games set status = 'active', reactivated_at = %s "
-                    "where status = 'aged_out' and universe_id = any(%s)",
-                    (ts, list(lb_sort)),
+                    "where status = 'aged_out' and universe_id = any(%s) returning universe_id, name",
+                    (ts, list(momentum)),
                 )
-                if cur.rowcount:
-                    job.note(f"{cur.rowcount} dropped games back to active (rising again on Up-and-Coming)")
+                revived = cur.fetchall()
+                if revived:
+                    job.note(f"{len(revived)} dropped games back to active (rising again on a trending chart): "
+                             + ", ".join(f"{n or u} ({momentum[u]})" for u, n in revived[:20]))
 
             # positions, with the players and votes the chart payload carries for free
             if charts:
@@ -217,6 +226,12 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
                             title=f"{len(late)} older game{'s are' if len(late) > 1 else ' is'} rising again")
         else:
             job.note("no new games this run")
+        if revived:
+            alerts.fire(conn, "late_bloomers",
+                        ", ".join(f"{n or u} ({momentum[u]})" for u, n in revived[:10])
+                        + (f" and {len(revived) - 10} more" if len(revived) > 10 else "")
+                        + ": back on a trending chart after being dropped, tracked again.",
+                        title=f"{len(revived)} dropped game{'s are' if len(revived) > 1 else ' is'} rising again")
 
         _fill_chart_genres(conn, client, charts, job)
         _process_track_requests(conn, client, ts, job)

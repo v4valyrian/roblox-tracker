@@ -45,8 +45,21 @@ KEEP_GROWTH_PCT = _int("KEEP_GROWTH_PCT", 20)
 NEW_GAME_GRACE_DAYS = _int("NEW_GAME_GRACE_DAYS", 14)
 # Games on these charts are added whatever their age ("late bloomers").
 LATE_BLOOMER_SORTS = {"up-and-coming"}
-# Being on any of these charts in the last 24h keeps an old game tracked.
+# Being on any of these charts in the last 24h keeps an old game tracked, and brings a
+# dropped (aged out) game back. Keep the SQL and the Python check in step.
 MOMENTUM_SORTS_SQL = "(cp.sort_id in ('up-and-coming', 'top-trending') or left(cp.sort_id, 12) = 'trending-in-')"
+
+
+def is_momentum_sort(sort_id: str) -> bool:
+    return sort_id in ("up-and-coming", "top-trending") or sort_id.startswith("trending-in-")
+
+
+# Weekly re-check of dropped games (jobs/recheck.py, run by the daily workflow): a dropped game
+# comes back when its players now are COMEBACK_GROWTH_PCT above its last tracked week's average
+# and at least COMEBACK_MIN_PLAYERS. Runs when the last re-check is RECHECK_EVERY_DAYS old.
+RECHECK_EVERY_DAYS = _int("RECHECK_EVERY_DAYS", 7)
+COMEBACK_GROWTH_PCT = _int("COMEBACK_GROWTH_PCT", 50)
+COMEBACK_MIN_PLAYERS = _int("COMEBACK_MIN_PLAYERS", 50)
 # Space saver: 0 = off (every game tracked hourly). Revisit after 30 days of data.
 MIN_PLAYERS_DAY7 = _int("MIN_PLAYERS_DAY7", 0)
 

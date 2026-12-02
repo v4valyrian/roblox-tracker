@@ -19,7 +19,7 @@ The times below are the cron times (UTC).
 | --- | --- | --- | --- |
 | `hourly.yml` | every hour at :07 | `python -m tracker hourly` | track (stats + votes for all games) → discover (charts + search sweep) → track_new (first snapshot of games just found) → refresh `v_game_metrics` |
 | `enrich-6h.yml` | every 6 h at :37 | `python -m tracker enrich-6h` | servers (page 1), icons, thumbnails |
-| `daily.yml` | 04:23 | `python -m tracker daily` | badges (60/min), game passes, group sizes, then maintenance (rollups, aging, size check) |
+| `daily.yml` | 04:23 | `python -m tracker daily` | badges (60/min), game passes, group sizes, weekly re-check of dropped games, then maintenance (rollups, aging, size check) |
 | *(Supabase only)* | every 2 min | `public.search_trickle()` | one keyword search from Supabase's own address; the next hourly run reads the answers |
 | `setup-db.yml` | manual | `python -m tracker init-db` | create/upgrade tables and the metrics view |
 
@@ -106,7 +106,11 @@ db/views.sql        v_game_metrics (materialized, refreshed hourly)
 - **Keep or drop:** past 60 days old (`TRACK_MAX_AGE_DAYS`), a game is kept only while it's still
   rising: 7-day growth of at least +20% (`KEEP_GROWTH_PCT`), or on Up-and-Coming, Top Trending or a
   "Trending in …" chart in the last 24h. Otherwise it's dropped (`aged_out`): no more tracking,
-  history kept, hidden from the dashboard. A dropped game comes back if it reappears on Up-and-Coming.
+  history kept, hidden from the dashboard. A dropped game comes back (and shows in the inbox as a
+  late bloomer) when it reappears on Up-and-Coming, Top Trending or a "Trending in …" chart (checked
+  hourly), or when the **weekly re-check** (`recheck`, run by the daily workflow every
+  `RECHECK_EVERY_DAYS` = 7) finds its players now at least +50% above its last tracked week's
+  average and at least 50 (`COMEBACK_GROWTH_PCT`, `COMEBACK_MIN_PLAYERS`). One call covers 50 games.
   Newly added or returning games get 14 days' grace (`NEW_GAME_GRACE_DAYS`). Pinned games are never dropped.
 - **Every chart game** (old giants included) gets its rank, CCU and likes stored each hour from the
   chart data itself, at no extra cost. That's for the Top & Trending page. Rows for games we

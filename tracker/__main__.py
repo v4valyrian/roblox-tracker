@@ -6,6 +6,7 @@
     python -m tracker track
     python -m tracker enrich-6h
     python -m tracker enrich-daily
+    python -m tracker recheck        dropped games growing again come back (the daily run does this weekly)
     python -m tracker maintain
     python -m tracker daily          enrich-daily + maintain (the free-phase daily workflow)
     python -m tracker add-game <roblox game URL | place id | universe id> [--pin]
@@ -21,7 +22,7 @@ import sys
 
 from . import chart_daily, config, db, formats, scheduler_check, views_notify
 from .http import RobloxClient, RobloxError
-from .jobs import discover, enrich_6h, enrich_daily, maintain, track
+from .jobs import discover, enrich_6h, enrich_daily, maintain, recheck, track
 from .roblox import api
 
 log = logging.getLogger("tracker")
@@ -131,7 +132,7 @@ def cmd_single(conn, name: str) -> int:
     try:
         with RobloxClient() as client:
             {"discover": discover, "track": track, "enrich-6h": enrich_6h,
-             "enrich-daily": enrich_daily}[name].run(conn, client, ts)
+             "enrich-daily": enrich_daily, "recheck": recheck}[name].run(conn, client, ts)
         if name == "track":
             _refresh(conn)
     finally:
@@ -147,6 +148,12 @@ def cmd_daily(conn) -> int:
         try:
             enrich_daily.run(conn, client, ts)
         except Exception:
+            failed += 1
+        try:
+            if recheck.due(conn):  # weekly: dropped games growing again come back
+                recheck.run(conn, client, ts)
+        except Exception:
+            conn.rollback()
             failed += 1
     try:
         maintain.run(conn)
@@ -231,7 +238,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m tracker")
     sub = p.add_subparsers(dest="cmd", required=True)
     for name in ("init-db", "scheduler", "dashboard-role", "hourly", "discover", "track", "enrich-6h", "enrich-daily",
-                 "maintain", "daily", "status"):
+                 "recheck", "maintain", "daily", "status"):
         sub.add_parser(name)
     add = sub.add_parser("add-game")
     add.add_argument("ref")
