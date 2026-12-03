@@ -130,3 +130,18 @@ table.t { width: 100%; border-collapse: collapse; }
 .kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
 .kpi { background: var(--surface); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: flex; flex-direction: column; gap: 6px; }
 .kpi-v { font: 700 26px var(--font-head); font-variant-numeric: tabular-nums; }
+
+/* Public front page (app/welcome) */
+.welcome { min-height: 100vh; max-width: 1080px; margin: 0 auto; padding: 56px 32px; display: grid;
+  grid-template-columns: minmax(0, 1fr) 380px; gap: 48px; align-items: center; }
+.welcome-hero { display: flex; flex-direction: column; gap: 18px; }
+.welcome-name { font-family: var(--font-head); font-weight: 700; font-size: 20px; }
+.welcome-title { font-size: 38px; line-height: 1.15; margin: 8px 0 0; }
+.welcome-features { list-style: none; padding: 0; margin: 10px 0 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.welcome-features li { display: flex; flex-direction: column; gap: 6px; }
+.welcome-form { padding: 28px; display: flex; flex-direction: column; gap: 16px; }
+@media (max-width: 860px) {
+  .welcome { grid-template-columns: 1fr; padding: 32px 20px; gap: 28px; }
+  .welcome-title { font-size: 30px; }
+  .welcome-features { grid-template-columns: 1fr; }
+}

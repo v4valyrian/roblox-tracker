@@ -9,8 +9,8 @@ const inter = Inter({ subsets: ["latin"], variable: "--font-inter" });
 const grotesk = Space_Grotesk({ subsets: ["latin"], weight: ["500", "600", "700"], variable: "--font-grotesk" });
 
 export const metadata: Metadata = {
-  title: "Roblox Tracker",
-  description: "New Roblox games and formats that are taking off",
+  title: "Trend Tracker",
+  description: "A private research dashboard for spotting game trends early",
   robots: { index: false, follow: false },
 };
 

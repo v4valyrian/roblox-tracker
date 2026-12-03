@@ -23,7 +23,7 @@ export async function Header() {
             <rect x="1" y="1" width="26" height="26" rx="7" fill="#2563EB" />
             <path d="M7 19l5-6 4 3 5-7" fill="none" stroke="#fff" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-          Roblox Tracker
+          Trend Tracker
         </Link>
         <Nav />
         <div className="row" style={{ gap: 14 }}>
