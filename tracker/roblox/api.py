@@ -122,7 +122,7 @@ def get_thumbnails(client: RobloxClient, universe_ids: Iterable[int]) -> dict[in
 
 
 def get_group_member_count(client: RobloxClient, group_id: int) -> int | None:
-    data = client.get_json("groups", f"https://groups.roblox.com/v1/groups/{group_id}")
+    data = client.get_json("groups", f"https://groups.roblox.com/v1/groups/{group_id}", max_429=1)
     return data.get("memberCount")
 
 

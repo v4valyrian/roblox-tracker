@@ -68,6 +68,13 @@ RAW_SNAPSHOT_DAYS = _int("RAW_SNAPSHOT_DAYS", 14)
 # Chart/search positions of games we do not track are only kept this long.
 UNTRACKED_POSITIONS_DAYS = _int("UNTRACKED_POSITIONS_DAYS", 8)  # 8 so "rank 7 days ago" works
 
+# Tracked games keep every chart position that long too; after that, one per chart per day (the best rank).
+# Search positions aren't shown anywhere: kept a few days for troubleshooting only.
+SEARCH_POSITIONS_DAYS = _int("SEARCH_POSITIONS_DAYS", 3)
+# Badges and game passes: every day for this long, then one day a week (Mondays). Each game's
+# latest day always stays (the dashboard shows it).
+DAILY_STATS_DAYS = _int("DAILY_STATS_DAYS", 14)
+
 SEARCH_TOP_N = _int("SEARCH_TOP_N", 50)
 # Each discover run searches 1/N of the keywords (stalest first), so every keyword is
 # searched (and its ranks stored) every N runs. 6 = every 6 hours in the free phase,
@@ -82,9 +89,9 @@ BADGE_CALLS_PER_MIN = _int("BADGE_CALLS_PER_MIN", 60)
 # enrich_6h run checks the N games with the most players. 0 = no cap (use on the VPS).
 SERVERS_PER_MIN = _int("SERVERS_PER_MIN", 5)
 SERVERS_MAX_PER_RUN = _int("SERVERS_MAX_PER_RUN", 15)
-# The groups endpoint allows only ~1 call/min after a short burst (measured 2026-11-26).
-# Group sizes change slowly, so each daily run refreshes N groups: never-checked first, then oldest.
-GROUPS_MAX_PER_RUN = _int("GROUPS_MAX_PER_RUN", 10)
+# The groups endpoint allows 7 calls/min (measured 2026-12-15). Each hourly run refreshes N groups
+# in one go: never-checked first, then oldest.
+GROUPS_MAX_PER_RUN = _int("GROUPS_MAX_PER_RUN", 7)
 # Studio track record: each creator's public games are re-checked weekly, N creators per daily run.
 # A "hit" is a game with at least HIT_VISITS visits (Roblox keeps no CCU history for old games).
 CREATORS_MAX_PER_RUN = _int("CREATORS_MAX_PER_RUN", 80)

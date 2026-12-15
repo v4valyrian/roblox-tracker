@@ -64,7 +64,7 @@ create table if not exists snapshots (
     down_votes   bigint,
     primary key (universe_id, ts)
 );
-create index if not exists snapshots_uid_ts_desc_idx on snapshots (universe_id, ts desc);
+drop index if exists snapshots_uid_ts_desc_idx;  -- the primary key already covers (universe_id, ts)
 create index if not exists snapshots_ts_idx          on snapshots (ts);
 
 create table if not exists snapshots_daily (
@@ -103,8 +103,9 @@ create table if not exists search_positions (
     universe_id  bigint not null,
     primary key (ts, keyword, rank)
 );
-create index if not exists search_positions_uid_idx on search_positions (universe_id, ts);
-create index if not exists search_positions_kw_idx  on search_positions (keyword, ts);
+drop index if exists search_positions_uid_idx;  -- nothing reads search history by game or keyword
+drop index if exists search_positions_kw_idx;
+create index if not exists search_positions_ts_idx  on search_positions (ts);
 
 create table if not exists game_changes (
     id           bigserial primary key,

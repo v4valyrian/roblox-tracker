@@ -29,6 +29,40 @@ on conflict (universe_id, day) do update set
     samples = excluded.samples
 """
 
+# A tracked game's older chart history: the best rank per chart per day. The very first pull stays
+# whole ("rank when first seen" on Top & Trending).
+THIN_CHARTS_SQL = """
+delete from chart_positions p
+using (select ctid, ts, row_number() over (partition by universe_id, sort_id, (ts at time zone 'UTC')::date
+                                           order by rank, ts) as rn
+       from chart_positions where ts < now() - make_interval(days => %s)) x
+where p.ctid = x.ctid and x.rn > 1 and x.ts > (select min(ts) from chart_positions)
+"""
+
+
+def prune(cur: psycopg.Cursor, job: JobRun) -> None:
+    """Deletes history nothing reads any more. The caller commits."""
+    cur.execute(
+        """delete from chart_positions p where p.ts < now() - make_interval(days => %s)
+           and not exists (select 1 from games g where g.universe_id = p.universe_id)""",
+        (config.UNTRACKED_POSITIONS_DAYS,),
+    )
+    job.note(f"pruned {cur.rowcount} old chart_positions rows of untracked games")
+    cur.execute(THIN_CHARTS_SQL, (config.UNTRACKED_POSITIONS_DAYS,))
+    job.note(f"thinned {cur.rowcount} old chart_positions rows of tracked games (best rank per day kept)")
+    cur.execute("delete from search_positions where ts < now() - make_interval(days => %s)",
+                (config.SEARCH_POSITIONS_DAYS,))
+    job.note(f"pruned {cur.rowcount} search_positions rows older than {config.SEARCH_POSITIONS_DAYS} days")
+    for table in ("badge_stats", "game_passes"):
+        cur.execute(
+            f"""delete from {table} t
+                using (select universe_id, max(day) as last_day from {table} group by 1) l
+                where l.universe_id = t.universe_id and t.day < l.last_day
+                  and t.day < current_date - %s and extract(isodow from t.day) <> 1""",
+            (config.DAILY_STATS_DAYS,),
+        )
+        job.note(f"thinned {cur.rowcount} old {table} rows (weekly after {config.DAILY_STATS_DAYS} days)")
+
 
 def run(conn: psycopg.Connection) -> None:
     with JobRun(conn, "maintain", None) as job, conn.cursor() as cur:
@@ -73,21 +107,17 @@ def run(conn: psycopg.Connection) -> None:
             )
             job.note(f"space saver: {cur.rowcount} games paused (never reached {config.MIN_PLAYERS_DAY7} players)")
 
-        # 4. positions of games we don't track are only useful for a few days (Charts watch)
-        for table in ("chart_positions", "search_positions"):
-            cur.execute(
-                f"""delete from {table} p where p.ts < now() - make_interval(days => %s)
-                    and not exists (select 1 from games g where g.universe_id = p.universe_id)""",
-                (config.UNTRACKED_POSITIONS_DAYS,),
-            )
-            job.note(f"pruned {cur.rowcount} old {table} rows of untracked games")
+        # 4. keep the database small
+        prune(cur, job)
+        conn.commit()
 
         # 5. prune run_log
         cur.execute("delete from run_log where started_at < now() - interval '30 days'")
         conn.commit()
 
-        # 5a. daily chart summary for every day chart_positions still holds (Categories page)
-        job.note(f"chart_daily: {chart_daily.rollup(conn, days=config.UNTRACKED_POSITIONS_DAYS)} game-days upserted")
+        # 5a. daily chart summary for every day chart_positions still holds in full (Categories page);
+        #     the oldest day is partly pruned, and summing it up again would overwrite the good numbers
+        job.note(f"chart_daily: {chart_daily.rollup(conn, days=config.UNTRACKED_POSITIONS_DAYS - 1)} game-days upserted")
 
         # 5b. formats (also refreshed hourly) and the daily "new games" notification
         res = formats.detect(conn)

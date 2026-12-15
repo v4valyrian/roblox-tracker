@@ -7,6 +7,7 @@
     python -m tracker enrich-6h
     python -m tracker enrich-daily
     python -m tracker recheck        dropped games growing again come back (the daily run does this weekly)
+    python -m tracker restored       taken-down games that are back on Roblox (every enrich-6h run does this)
     python -m tracker maintain
     python -m tracker daily          enrich-daily + maintain (the free-phase daily workflow)
     python -m tracker add-game <roblox game URL | place id | universe id> [--pin]
@@ -22,7 +23,7 @@ import sys
 
 from . import chart_daily, config, db, formats, scheduler_check, views_notify
 from .http import RobloxClient, RobloxError
-from .jobs import discover, enrich_6h, enrich_daily, maintain, recheck, track
+from .jobs import discover, enrich_6h, enrich_daily, groups, maintain, recheck, restored, track
 from .roblox import api
 
 log = logging.getLogger("tracker")
@@ -71,6 +72,10 @@ def cmd_hourly(conn) -> int:
             track.run(conn, client, ts, only_new=True)
         except Exception:
             pass  # logged in run_log; discovery failing must not fail the hourly data
+        try:
+            groups.run(conn, client, ts)
+        except Exception:
+            conn.rollback()  # logged in run_log
     try:
         formats.detect(conn)  # cheap: words shared across game names
     except Exception as exc:
@@ -132,7 +137,9 @@ def cmd_single(conn, name: str) -> int:
     try:
         with RobloxClient() as client:
             {"discover": discover, "track": track, "enrich-6h": enrich_6h,
-             "enrich-daily": enrich_daily, "recheck": recheck}[name].run(conn, client, ts)
+             "enrich-daily": enrich_daily, "recheck": recheck, "restored": restored}[name].run(conn, client, ts)
+            if name == "enrich-6h":
+                restored.run(conn, client, ts)
         if name == "track":
             _refresh(conn)
     finally:
@@ -238,7 +245,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(prog="python -m tracker")
     sub = p.add_subparsers(dest="cmd", required=True)
     for name in ("init-db", "scheduler", "dashboard-role", "hourly", "discover", "track", "enrich-6h", "enrich-daily",
-                 "recheck", "maintain", "daily", "status"):
+                 "recheck", "restored", "maintain", "daily", "status"):
         sub.add_parser(name)
     add = sub.add_parser("add-game")
     add.add_argument("ref")

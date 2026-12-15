@@ -37,7 +37,7 @@ DEFAULT_LIMITS: dict[str, tuple[float, float]] = {
     "game_passes": (30, 90),
     "explore": (30, 30),
     "search": (30, 30),
-    "groups": (10, 2),
+    "groups": (7, 7),
     "creator_games": (10, 40),
     "places": (20, 20),
 }

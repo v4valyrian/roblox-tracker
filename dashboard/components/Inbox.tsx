@@ -13,6 +13,7 @@ const KIND: Record<string, { label: string; color: string }> = {
   format_growing: { label: "Watched format", color: "var(--fmt)" },
   view_match: { label: "Your view", color: "var(--accent-ink)" },
   game_removed: { label: "Taken down", color: "var(--down)" },
+  game_restored: { label: "Back online", color: "var(--up)" },
   run_missed: { label: "Tracker", color: "var(--down)" },
   endpoint_failing: { label: "Tracker", color: "var(--muted)" },
   db_size: { label: "Tracker", color: "var(--muted)" },

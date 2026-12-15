@@ -19,7 +19,7 @@ The times below are the cron times (UTC).
 | --- | --- | --- | --- |
 | `hourly.yml` | every hour at :07 | `python -m tracker hourly` | track (stats + votes for all games) → discover (charts + search sweep) → track_new (first snapshot of games just found) → refresh `v_game_metrics` |
 | `enrich-6h.yml` | every 6 h at :37 | `python -m tracker enrich-6h` | servers (page 1), icons, thumbnails |
-| `daily.yml` | 04:23 | `python -m tracker daily` | badges (60/min), game passes, group sizes, weekly re-check of dropped games, then maintenance (rollups, aging, size check) |
+| `daily.yml` | 04:23 | `python -m tracker daily` | badges (60/min), game passes, studio track records, weekly re-check of dropped games, then maintenance (rollups, aging, size check) |
 | *(Supabase only)* | every 2 min | `public.search_trickle()` | one keyword search from Supabase's own address; the next hourly run reads the answers |
 | `setup-db.yml` | manual | `python -m tracker init-db` | create/upgrade tables and the metrics view |
 
@@ -114,7 +114,9 @@ db/views.sql        v_game_metrics (materialized, refreshed hourly)
   Newly added or returning games get 14 days' grace (`NEW_GAME_GRACE_DAYS`). Pinned games are never dropped.
 - **Every chart game** (old giants included) gets its rank, CCU and likes stored each hour from the
   chart data itself, at no extra cost. That's for the Top & Trending page. Rows for games we
-  don't track are pruned after 7 days.
+  don't track are pruned after 8 days.
+- **Taken-down games** leave the dashboard, and are checked every 6 hours (`restored`): one that Roblox
+  puts back up is tracked again and shows in the inbox as "Back online".
 
 ## Dashboard (`dashboard/`, Next.js on Vercel)
 
@@ -163,7 +165,9 @@ Endpoint shapes were checked live on 2026-11-26:
 - **Description changes** are detected hourly in `track` (the data comes with the hourly call
   at no extra cost) instead of in `enrich_6h`. Static info is also refreshed hourly for the same reason.
 - **Chart/search positions** are kept for every game on the chart, but rows for games we
-  don't track are pruned after 7 days to save space. Tracked games keep them all.
+  don't track are pruned after 8 days to save space. Tracked games then keep one chart row per
+  chart per day (the best rank). Search positions aren't shown anywhere, so they're only kept 3 days
+  (`SEARCH_POSITIONS_DAYS`). Badges and passes are kept daily for 14 days (`DAILY_STATS_DAYS`), then weekly.
 - **Supabase safety:** row level security is on for every table with no policies, so the
   public/anon key can read nothing. The collector connects as the owner. Phase 2 adds read-only
   policies for the dashboard.
@@ -179,7 +183,7 @@ Roblox's `x-ratelimit-*` headers say 300/min, but the real limits are much lower
 | `games/v1/games/{place}/servers` | **~6/min** | 5/min, and only the 15 busiest games per 6-hour run (`SERVERS_MAX_PER_RUN`; games with 0 players get a 0 row without a call) |
 | game passes | 40 at 3/s fine | 90/min |
 | badges | ~100/min (Oct 2026 change) | 60/min |
-| `groups/v1/groups/{id}` | **~1/min** after a short burst | 10 groups per daily run (`GROUPS_MAX_PER_RUN`), never-checked first, then stalest |
+| `groups/v1/groups/{id}` | **7/min** (measured 2026-12-15) | 7 groups per hourly run (`GROUPS_MAX_PER_RUN`), never-checked first, then stalest |
 
 After a 429, Roblox blocks the endpoint for about 60 s and sends no `retry-after` header. So
 the client pauses that endpoint for 5, 10, 20, then 40 s, instead of the spec's 1/2/4 s

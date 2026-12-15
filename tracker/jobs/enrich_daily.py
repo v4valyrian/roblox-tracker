@@ -1,4 +1,4 @@
-"""enrich_daily: badges (throttled to 60/min), game passes, studio group size."""
+"""enrich_daily: badges (throttled to 60/min), game passes, studio track record."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -80,31 +80,6 @@ def run(conn: psycopg.Connection, client: RobloxClient, ts: datetime) -> None:
         if ids:
             record_endpoint_health(conn, gamepasses.ENDPOINT, pass_ok > 0 or pass_fail == 0, pass_err)
         job.note(f"badges for {badge_games}/{len(ids)} games, passes for {pass_games}/{len(ids)}")
-
-        # studio group size: a few groups per run (endpoint is very strict), stalest first
-        with conn.cursor() as cur:
-            cur.execute(
-                """select creator_id from games
-                   where creator_type = 'Group' and creator_id is not null and status in ('active', 'pinned')
-                   group by creator_id
-                   order by min(group_checked_at) nulls first, creator_id
-                   limit %s""",
-                (config.GROUPS_MAX_PER_RUN,),
-            )
-            groups = [r[0] for r in cur.fetchall()]
-        sizes = []
-        for gid in groups:
-            try:
-                count = api.get_group_member_count(client, gid)
-            except RobloxError:
-                continue
-            if count is not None:
-                sizes.append((count, ts, gid))
-        with conn.cursor() as cur:
-            cur.executemany("update games set group_member_count = %s, group_checked_at = %s "
-                            "where creator_type = 'Group' and creator_id = %s", sizes)
-        conn.commit()
-        job.note(f"group sizes for {len(sizes)}/{len(groups)} groups this run")
 
         # studio track record: each creator's public games, stalest first
         with conn.cursor() as cur:
